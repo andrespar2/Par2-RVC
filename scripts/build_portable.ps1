@@ -77,6 +77,9 @@ $workerDst = Join-Path $stage "engines\worker"
 New-Item -ItemType Directory -Force -Path $workerDst | Out-Null
 Copy-Item (Join-Path $Root "engines\worker\*.py") $workerDst -Force
 Copy-Item (Join-Path $Root "engines\worker\*.ps1") $workerDst -Force
+# Avisos de licencias de terceros (p. ej. Applio MIT usado como referencia en tiempo real).
+if (Test-Path (Join-Path $Root "engines\worker\THIRD_PARTY_NOTICES.md")) { Copy-Item (Join-Path $Root "engines\worker\THIRD_PARTY_NOTICES.md") $workerDst -Force }
+Copy-Item (Join-Path $Root "engines\worker\*.md") $workerDst -Force
 if (Test-Path (Join-Path $Root "engines\worker\tests")) { Copy-Item (Join-Path $Root "engines\worker\tests") (Join-Path $workerDst "tests") -Recurse -Force }
 Copy-Item (Join-Path $Root "engines\requirements-engine.txt") (Join-Path $stage "engines\requirements-engine.txt") -Force
 
