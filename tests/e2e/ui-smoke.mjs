@@ -412,6 +412,12 @@ async function main() {
       if (!demo) throw new Error("No se encontro el modelo demo en tiempo real");
       await modelSelect.selectOption(demo.value);
       await sleep(300);
+      // El modo automatico decide el bloque; pasar a Manual para fijar 1200 ms en CPU.
+      const manualBtn = page.getByRole("button", { name: "Manual", exact: true });
+      if ((await manualBtn.count()) > 0 && (await manualBtn.isEnabled())) {
+        await manualBtn.click();
+        await sleep(200);
+      }
       // Bloque grande para CPU
       await field(/Tamaño de bloque/).locator("select").selectOption("1200");
       // Activar grabacion
