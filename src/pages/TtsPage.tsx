@@ -23,8 +23,9 @@ import { useApp } from "../state/AppContext";
 import { usePersistentState } from "../hooks/usePersistentState";
 import type { TtsItem, TtsVoicesResponse } from "../types";
 import { AudioPlayer } from "../components/AudioPlayer";
-import { Alert, Badge, ConfirmDialog, EmptyState, LoadingBlock, Segmented, SliderField } from "../components/ui";
+import { Alert, Badge, ConfirmDialog, EmptyState, LoadingBlock, SliderField } from "../components/ui";
 import { baseName, formatDateTime, formatDuration, statusLabel, statusTone, truncate } from "../utils";
+import { engineStatusText, reconcileTtsSelection } from "../ttsState";
 
 interface TtsForm {
   text: string;
@@ -64,6 +65,8 @@ export function TtsPage() {
   const { characters, toast, settings } = useApp();
   const [voicesRes, setVoicesRes] = useState<TtsVoicesResponse | null>(null);
   const [voicesLoading, setVoicesLoading] = useState(true);
+  const [voicesError, setVoicesError] = useState<string | null>(null);
+  const [ttsNotice, setTtsNotice] = useState<string | null>(null);
   const [history, setHistory] = useState<TtsItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [form, setForm] = usePersistentState<TtsForm>("par2rvc.tts.form.v2", () => ({ ...DEFAULT_FORM, engine: settings?.tts.engine || "sapi", rate: settings?.tts.rate || 1.0, language: settings?.tts.language || "es" }));
@@ -90,29 +93,45 @@ export function TtsPage() {
 
   const loadHistory = useCallback(async () => {
     try {
-      setHistory(await api.listTtsItems());
+      const list = await api.listTtsItems();
+      setHistory(list);
+      // Si el id persistido apunta a un borrador que ya no existe en este almacenamiento,
+      // se limpia para crear uno nuevo en lugar de provocar errores al guardar/generar.
+      const currentId = currentIdRef.current;
+      if (currentId && !list.some((h) => h.id === currentId)) {
+        currentIdRef.current = null;
+        applyingRef.current = true;
+        setCurrentId(null);
+        setLastGenError(null);
+        setTtsNotice(
+          "El borrador TTS seleccionado ya no existe en este almacenamiento. Se creará uno nuevo al guardar o generar; el texto y la configuración se conservan.",
+        );
+      }
     } catch (e) {
       toast("error", "No se pudo cargar el historial TTS", api.errorMessage(e));
     } finally {
       setHistoryLoading(false);
     }
-  }, [toast]);
+  }, [setCurrentId, toast]);
 
-  const loadVoices = useCallback(async () => {
+  const loadVoices = useCallback(async (refresh = false) => {
     setVoicesLoading(true);
     try {
-      const res = await api.getTtsVoices();
+      const res = await api.getTtsVoices(refresh);
       setVoicesRes(res);
+      setVoicesError(null);
     } catch (e) {
-      toast("error", "No se pudieron detectar los motores TTS", api.errorMessage(e));
+      const msg = api.errorMessage(e);
+      setVoicesError(msg);
+      toast("error", "No se pudieron detectar los motores TTS", msg);
       setVoicesRes({ voices: [], engines: [] });
     } finally {
       setVoicesLoading(false);
     }
   }, [toast]);
 
-  const refreshVoicesAndHistory = useCallback(async () => {
-    await Promise.all([loadVoices(), loadHistory()]);
+  const refreshVoicesAndHistory = useCallback(async (refresh = false) => {
+    await Promise.all([loadVoices(refresh), loadHistory()]);
   }, [loadVoices, loadHistory]);
 
   useEffect(() => {
@@ -121,43 +140,41 @@ export function TtsPage() {
 
   const engines = voicesRes?.engines ?? [];
   const voices = voicesRes?.voices ?? [];
-  const currentEngineInfo = engines.find((e) => e.id === form.engine);
+  const currentEngineInfo = engines.find((e) => e.id === form.engine) ?? null;
   const engineVoicesAll = voices.filter((v) => v.engine === form.engine);
   const engineVoicesForLang = engineVoicesAll.filter((v) => v.language === form.language);
   const voiceOptions = engineVoicesForLang.length > 0 ? engineVoicesForLang : engineVoicesAll;
   const languages = useMemo(() => {
-    const set = new Set<string>(["es", "en"]);
-    voices.forEach((v) => { if (v.language) set.add(v.language); });
+    const set = new Set<string>();
+    voices.forEach((v) => { if (v.engine === form.engine && v.language) set.add(v.language); });
+    if (set.size === 0) { set.add("es"); set.add("en"); }
+    if (form.language) set.add(form.language);
     return Array.from(set).sort();
-  }, [voices]);
+  }, [voices, form.engine, form.language]);
   const selectedVoice = voices.find((v) => v.engine === form.engine && v.id === form.voice) ?? null;
 
-  // Normalizar motor/voz cuando cambian las voces detectadas.
-  const normalizedRef = useRef(false);
+  // Reconciliar motor/voz/idioma cada vez que cambia el catálogo real de motores/voces.
   useEffect(() => {
-    if (voicesLoading || normalizedRef.current) return;
-    normalizedRef.current = true;
-    const engineAvailable = (id: string) => engines.some((e) => e.id === id && e.available && voices.some((v) => v.engine === id));
-    let next = { ...formRef.current };
-    if (!engineAvailable(next.engine)) {
-      const firstAvailable = engines.find((e) => e.available && voices.some((v) => v.engine === e.id));
-      if (firstAvailable) next.engine = firstAvailable.id;
+    if (voicesLoading || generatingRef.current) return;
+    const res = voicesRes ?? { voices: [], engines: [] };
+    const current = formRef.current;
+    const rec = reconcileTtsSelection(res.engines, res.voices, {
+      engine: current.engine,
+      voice: current.voice,
+      language: current.language,
+    });
+    if (rec.notices.length > 0) {
+      const notice = rec.notices.join(" ");
+      setTtsNotice((prev) => (prev === notice ? prev : notice));
     }
-    const cands = voices.filter((v) => v.engine === next.engine);
-    if (!cands.some((v) => v.id === next.voice)) {
-      next.voice = (cands.find((v) => v.language === next.language) ?? cands[0])?.id ?? "";
-      if (next.voice) {
-        const chosen = cands.find((v) => v.id === next.voice);
-        if (chosen?.language) next.language = chosen.language;
-      }
-    }
-    if (next.engine !== formRef.current.engine || next.voice !== formRef.current.voice || next.language !== formRef.current.language) {
+    if (rec.changed) {
+      const next = { ...current, ...rec.selection };
       applyingRef.current = true;
       formRef.current = next;
       setForm(next);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [voicesLoading, voicesRes]);
+  }, [voicesLoading, voicesRes, form.engine, form.voice, form.language]);
 
   const upsertHistory = useCallback((item: TtsItem) => {
     setHistory((prev) => [item, ...prev.filter((h) => h.id !== item.id)].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)));
@@ -190,12 +207,11 @@ export function TtsPage() {
           characterId: selectedModel?.characterId ?? null,
           modelId: f.modelId || null,
         });
-        if (!currentIdRef.current && item.id) {
+        if (item.id && currentIdRef.current !== item.id) {
+          // El backend puede devolver un id nuevo si la referencia persistida era huerfana.
           currentIdRef.current = item.id;
           applyingRef.current = true;
           setCurrentId(item.id);
-        } else if (currentIdRef.current && item.status === "draft" && currentIdRef.current !== item.id) {
-          // no-op
         }
         upsertHistory(item);
         setSaveState("saved");
@@ -217,14 +233,19 @@ export function TtsPage() {
     const cands = voices.filter((v) => v.engine === engine);
     const voice = cands.find((v) => v.language === form.language) ?? cands[0];
     applyingRef.current = true;
+    setTtsNotice(null);
     setForm((prev) => ({ ...prev, engine, voice: voice?.id ?? "", language: voice?.language ?? prev.language }));
   };
 
   const changeLanguage = (language: string) => {
-    const cands = voices.filter((v) => v.engine === form.engine);
-    const matching = cands.filter((v) => v.language === language);
+    const matching = voices.filter((v) => v.engine === form.engine && v.language === language);
+    if (matching.length === 0) {
+      toast("warning", "Sin voces en ese idioma", `${currentEngineInfo?.name ?? "El motor TTS"} no tiene voces para «${language}».`);
+      return;
+    }
     applyingRef.current = true;
-    setForm((prev) => ({ ...prev, language, voice: matching.some((v) => v.id === prev.voice) ? prev.voice : matching[0]?.id ?? prev.voice }));
+    setTtsNotice(null);
+    setForm((prev) => ({ ...prev, language, voice: matching.some((v) => v.id === prev.voice) ? prev.voice : matching[0].id }));
   };
 
   const changeModel = (modelId: string) => {
@@ -244,6 +265,7 @@ export function TtsPage() {
     currentIdRef.current = item.id;
     setCurrentId(item.id);
     if (loadFields) {
+      setTtsNotice(null);
       const p = (item.params ?? {}) as Record<string, unknown>;
       const next: TtsForm = {
         text: item.text,
@@ -327,6 +349,7 @@ export function TtsPage() {
       setLastGenError(msg);
       toast("error", "No se pudo generar el audio", msg);
       void loadHistory();
+      if (/motor|voz|sapi|piper|disponible|instalad/i.test(msg)) void loadVoices(true);
     } finally {
       generatingRef.current = false;
       setGenerating(false);
@@ -381,14 +404,30 @@ export function TtsPage() {
         </div>
         <div className="page-actions">
           <Badge tone="accent" icon={<Sparkles size={12} />}>TTS local · sin nube</Badge>
-          <button className="btn btn-sm" onClick={() => void refreshVoicesAndHistory()} disabled={generating || voicesLoading}><RefreshCw size={14} /> Actualizar voces</button>
+          <button className="btn btn-sm" onClick={() => void refreshVoicesAndHistory(true)} disabled={generating || voicesLoading}><RefreshCw size={14} /> Actualizar voces</button>
         </div>
       </div>
 
+      {ttsNotice && (
+        <div className="alert alert-info mb-16" role="status">
+          <Info size={17} />
+          <div className="grow break">{ttsNotice}</div>
+          <button className="btn btn-xs btn-ghost" onClick={() => setTtsNotice(null)}>Entendido</button>
+        </div>
+      )}
+
       {noVoicesAtAll ? (
         <div className="card card-pad">
-          <Alert tone="warning" title="No hay ningún motor TTS disponible">
-            <div>No se detectaron voces de Windows SAPI ni Piper instalado. No se simulará ninguna generación: instala las voces de idioma en Windows (Configuración → Hora e idioma → Voz) o ejecuta <span className="code-block" style={{ display: "inline-block", padding: "1px 6px" }}>powershell -ExecutionPolicy Bypass -File scripts\setup_engine.ps1</span> para instalar Piper y sus voces locales.</div>
+          <Alert tone={voicesError ? "danger" : "warning"} title={voicesError ? "No se pudieron detectar los motores TTS" : "No hay ningún motor TTS disponible"}>
+            <div className="break">
+              {voicesError ? `Error consultando el catálogo TTS: ${voicesError}` : "No se detectaron voces utilizables en ningún motor TTS."}
+              <div className="mt-8">
+                {engines.map((e) => (
+                  <div key={e.id}><b>{e.name}:</b> {engineStatusText(e)}{e.reason ? ` — ${e.reason}` : ""}</div>
+                ))}
+              </div>
+              <div className="mt-8">No se simulará ninguna generación: instala las voces de idioma en Windows (Configuración → Hora e idioma → Voz) o ejecuta <span className="code-block" style={{ display: "inline-block", padding: "1px 6px" }}>powershell -ExecutionPolicy Bypass -File scripts\setup_engine.ps1</span> para instalar Piper y sus voces locales. También puedes pulsar «Actualizar voces» tras corregir la instalación.</div>
+            </div>
           </Alert>
         </div>
       ) : (
@@ -434,30 +473,37 @@ export function TtsPage() {
               <div className="form-grid">
                 <div className="field">
                   <label className="field-label">Motor TTS</label>
-                  <select className="select" value={form.engine} onChange={(e) => changeEngine(e.target.value)} disabled={generating || voicesLoading}>
-                    {engines.map((e) => (
-                      <option key={e.id} value={e.id} disabled={!e.available}>{e.name}{!e.available ? " — dependencia pendiente" : ""} ({e.voices} voz{String(e.voices) === "1" ? "" : "es"})</option>
-                    ))}
-                  </select>
+                  <div className="row gap-8">
+                    <select className="select grow" value={form.engine} onChange={(e) => changeEngine(e.target.value)} disabled={generating || voicesLoading}>
+                      {engines.map((e) => (
+                        <option key={e.id} value={e.id} disabled={!e.available}>{e.name} — {engineStatusText(e)}{e.available ? ` (${e.voices} voz${String(e.voices) === "1" ? "" : "es"})` : ""}</option>
+                      ))}
+                    </select>
+                    {currentEngineInfo && (
+                      <Badge tone={currentEngineInfo.available ? "success" : currentEngineInfo.status === "error" ? "danger" : "warning"}>{engineStatusText(currentEngineInfo)}</Badge>
+                    )}
+                  </div>
                   {currentEngineInfo && <div className="field-hint">{currentEngineInfo.description}</div>}
+                  {currentEngineInfo && !currentEngineInfo.available && currentEngineInfo.reason && (
+                    <div className="field-hint err break">{currentEngineInfo.reason}</div>
+                  )}
                 </div>
                 <div className="field">
                   <label className="field-label">Voz TTS ({voiceOptions.length} disponibles)</label>
-                  <select className="select" value={form.voice} onChange={(e) => update("voice", e.target.value)} disabled={generating || voicesLoading || !currentEngineInfo?.available}>
-                    {voiceOptions.length === 0 && <option value="">Sin voces para este motor</option>}
+                  <select className="select" value={form.voice} onChange={(e) => update("voice", e.target.value)} disabled={generating || voicesLoading || !currentEngineInfo?.available || voiceOptions.length === 0}>
+                    {voiceOptions.length === 0 && <option value="">{currentEngineInfo?.available ? "Sin voces para este motor" : "Motor no disponible"}</option>}
                     {voiceOptions.map((v) => <option key={`${v.engine}:${v.id}`} value={v.id}>{v.name}{v.gender ? ` · ${v.gender}` : ""}</option>)}
                   </select>
                   <div className="field-hint">
-                    {engineVoicesForLang.length === 0 && engineVoicesAll.length > 0 ? `No hay voces en ${languageLabel(form.language)} para este motor; se muestran todas las disponibles. ` : ""}
-                    {selectedVoice?.description ?? "Selecciona una voz."}
+                    {selectedVoice?.description ?? (currentEngineInfo?.available ? "Selecciona una voz." : "El motor seleccionado no está disponible; revisa el motivo indicado arriba.")}
                   </div>
                 </div>
                 <div className="field">
                   <label className="field-label">Idioma</label>
-                  <select className="select" value={form.language} onChange={(e) => changeLanguage(e.target.value)} disabled={generating || voicesLoading}>
+                  <select className="select" value={form.language} onChange={(e) => changeLanguage(e.target.value)} disabled={generating || voicesLoading || engineVoicesAll.length === 0}>
                     {languages.map((l) => <option key={l} value={l}>{languageLabel(l)} ({l})</option>)}
                   </select>
-                  <div className="field-hint">Filtra las voces del motor por idioma cuando hay disponibles.</div>
+                  <div className="field-hint">Solo se muestran los idiomas con voces instaladas para el motor seleccionado.</div>
                 </div>
                 <div className="field">
                   <label className="field-label">Formato de salida</label>
@@ -505,7 +551,12 @@ export function TtsPage() {
               {unavailableEngines.length > 0 && (
                 <div className="alert alert-warning mt-12">
                   <AlertTriangle size={17} />
-                  <div><b>Dependencia pendiente:</b> {unavailableEngines.map((e) => `${e.name} (${e.description})`).join(" · ")}</div>
+                  <div>
+                    <b>Motores TTS no disponibles:</b>
+                    {unavailableEngines.map((e) => (
+                      <div key={e.id} className="small">{e.name} — {engineStatusText(e)}{e.reason ? `: ${e.reason}` : ` (${e.description})`}</div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -520,7 +571,7 @@ export function TtsPage() {
               {generating && <div className="field-hint center mt-8">La generación se ejecuta en el motor local. En CPU, la conversión RVC puede tardar bastante; puedes seguir usando otras secciones mientras tanto.</div>}
               {!generating && !canGenerate && (
                 <div className="field-hint mt-8">
-                  {!form.text.trim() ? "Escribe un texto para habilitar la generación." : !currentEngineInfo?.available ? "El motor TTS seleccionado no está disponible." : !selectedVoice ? "Selecciona una voz TTS." : "Revisa la configuración RVC seleccionada."}
+                  {!form.text.trim() ? "Escribe un texto para habilitar la generación." : !currentEngineInfo?.available ? `El motor TTS seleccionado no está disponible (${engineStatusText(currentEngineInfo)}${currentEngineInfo?.reason ? `: ${currentEngineInfo.reason}` : ""}).` : !selectedVoice ? "Selecciona una voz TTS válida para el motor e idioma activos." : "Revisa la configuración RVC seleccionada."}
                 </div>
               )}
             </div>

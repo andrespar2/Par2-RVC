@@ -2,7 +2,29 @@
 
 **Desarrollado por: andrespar2**
 
-Este documento describe cómo se prueba la aplicación. Los resultados concretos de la versión beta.2 (fecha, entorno, evidencias y limitaciones) están en [`TEST_REPORT.md`](../TEST_REPORT.md). Lo que no se haya ejecutado realmente se marca como **NO VERIFICADO**.
+Este documento describe cómo se prueba la aplicación. Los resultados concretos de la versión beta.2 (fecha, entorno, evidencias y limitaciones) están en [`TEST_REPORT.md`](../TEST_REPORT.md); los de la rama `fix/tts-realtime-audio-optimization` están en `TEST_REPORT.md` §9 y [TTS_TIEMPO_REAL.md](TTS_TIEMPO_REAL.md). Lo que no se haya ejecutado realmente se marca como **NO VERIFICADO**.
+
+## Pruebas añadidas en la rama `fix/tts-realtime-audio-optimization`
+
+```powershell
+# Unitarias (desde la raíz del repo)
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+cargo test --manifest-path src-tauri\Cargo.toml --lib -- --test-threads=1
+npm test
+engines\runtime\python\python.exe -m unittest discover -s engines\worker\tests -p "test_*.py" -v
+
+# Integración real del worker (modelo CPU; el protocolo legacy 2/3 sigue soportado)
+engines\runtime\python\python.exe -s -u tests\integration\realtime_worker_smoke.py --model engines\rvc\assets\weights\par2_smoke_v1.pth --index engines\rvc\assets\indices\par2_smoke_v1_added_IVF46_Flat_nprobe_1_par2_smoke_v1_v2.index --input <wav16k> --blocks 2 --device cpu
+engines\runtime\python\python.exe -s -u tests\integration\realtime_worker_protocol.py --model engines\rvc\assets\weights\par2_smoke_v1.pth --index engines\rvc\assets\indices\par2_smoke_v1_added_IVF46_Flat_nprobe_1_par2_smoke_v1_v2.index --input <wav16k>
+```
+
+E2E focalizadas (app release con `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`):
+
+- **Aislamiento obligatorio:** `PAR2RVC_SECURITY_DIR` apuntando a una carpeta temporal vacía y `%APPDATA%\Par2RVC\bootstrap.json` en UTF-8 **sin BOM** con la clave exacta `{"storage_root": "C:\\...\\store"}`. Verificar con `get_settings` que `storageRoot` es el temporal antes de ejecutar; una clave incorrecta (p. ej. `storageRoot`) hace que la app use el almacén real.
+- `node tests/e2e/tts-realtime-fix.mjs`: catálogo TTS real, SAPI/Piper corto/largo/cambio de voz/MP3, errores claros, id huérfano, reconciliación y aviso en UI, persistencia tras recargar y controles de tiempo real.
+- `node tests/e2e/realtime-session-fix.mjs`: sesiones reales de tiempo real en modo Automático (CPU, VAD, pitch automático, grabación WAV) y Manual (respeta bloque/contexto/crossfade/pitch sin cambios automáticos); comprueba cero duplicados, métricas y parada limpia.
+- `node tests/e2e/compat-fix.mjs`: importar modelo y dataset, y conversión real WAV→MP3.
+- `tests/e2e/ui-smoke.mjs` se adaptó al selector Automático/Manual (bloque manual fijado tras pulsar «Manual»); su ejecución completa de 20 pasos queda pendiente en un equipo con GPU/tiempo suficiente.
 
 ## 1. Entorno de referencia
 

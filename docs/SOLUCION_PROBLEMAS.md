@@ -6,7 +6,7 @@
 
 - Ejecuta `Par2-RVC.exe` desde la carpeta extraída completa del ZIP (debe existir `engines\` al lado).
 - Comprueba que WebView2 Runtime está instalado (Windows 10/11 actualizado lo incluye; si no, instala *Microsoft Edge WebView2 Runtime*).
-- Revisa permisos de escritura en `%LOCALAPPDATA%\Par2RVC` y en la carpeta de almacenamiento. Si `bootstrap.json` apunta a una carpeta inaccesible, la aplicación intenta volver a la carpeta predeterminada; como último recurso, renombra `%APPDATA%\Par2RVC\bootstrap.json` (se perderá la ubicación personalizada, no los datos).
+- Revisa permisos de escritura en `%LOCALAPPDATA%\Par2RVC` y en la carpeta de almacenamiento. Si `bootstrap.json` apunta a una carpeta inaccesible, la aplicación intenta volver a la carpeta predeterminada; como último recurso, renombra `%APPDATA%\Par2RVC\bootstrap.json` (se perderá la ubicación personalizada, no los datos). El archivo debe usar la clave `storage_root` (p. ej. `{"storage_root": "C:\\ruta\\almacen"}`) y guardarse en UTF-8 sin BOM; una clave incorrecta hace que la app use el almacén predeterminado.
 - Los registros del motor y del tiempo real están en la carpeta de almacenamiento (`logs\`).
 
 ## La aplicación muestra la pantalla de activación o «La activación ha vencido»
@@ -50,9 +50,11 @@
 
 ## Tiempo real: cortes, latencia alta o «la inferencia es más lenta que el bloque»
 
-- Es la limitación esperable en CPU. Aumenta el tamaño de bloque a 600–1200 ms, reduce el contexto extra (1500 ms), usa un modelo más ligero y cierra aplicaciones que consuman CPU/RAM.
-- Si tienes GPU, selecciona modo Automático/GPU en Configuración, usa bloques de 160–250 ms y verifica el dispositivo.
-- Los contadores de underruns/overruns indican si el problema es de reproducción o captura.
+- Usa el modo **Automático** (por defecto): elige bloque/contexto inicial según el dispositivo real (CPU 1200/500 ms, CUDA 250/750, DirectML 400/500) y los adapta con histéresis. Si la inferencia supera el tiempo real incluso con bloques grandes, muestra «Hardware insuficiente para tiempo real» y descarta audio obsoleto para no acumular latencia; no es un fallo de búfer.
+- En **Manual** se respetan exactamente tus valores (bloque 100–2000 ms, crossfade, contexto); si el equipo no alcanza el tiempo real se avisa sin cambiarlos. En CPU lenta (como i5-6200U sin GPU) la inferencia tarda 2,5–3,9× el bloque: no es posible tiempo real; usa una GPU compatible o un modelo más ligero.
+- El **VAD por energía** omite la inferencia en silencio (umbral −55 dBFS) y drena la cola una sola vez; el crossfade usa SOLA + vocoder de fase con fallback temporal.
+- El **pitch automático** es opcional (desactivado por defecto): recomienda unos semitonos estables a partir de la F0 mediana de entrada y los bloquea una vez por sesión; el slider manual −24…+24 se conserva. El algoritmo F0 disponible es AstraF0 (RMVPE/FCPE no están incluidos).
+- Los contadores de **cortes** son episodios de underrun; **descartes** separa bloques de entrada obsoletos (el worker iba lento) y de salida (no cabían en la cola). **Duplicados rechazados** debe ser 0: cada bloque con secuencia se procesa y entrega una sola vez. El panel «Diagnóstico detallado» muestra RTF, p50/p95, desglose por etapa y configuración usada.
 - Si un dispositivo se desconecta, la sesión se detiene con un error; pulsa *Actualizar dispositivos* y vuelve a iniciar. Detener la sesión termina el worker y libera los hilos (puede mostrar `unfinishedThreads` solo como último recurso).
 
 ## No aparece «CABLE Input» o no se detecta micrófono virtual
@@ -60,11 +62,12 @@
 - Instala VB-CABLE manualmente (requiere administrador) y reinicia si es necesario. Pulsa *Dispositivos* en la página de tiempo real.
 - Par2 RVC no instala controladores ni crea un micrófono virtual propio. Consulta [MICROFONO_VIRTUAL.md](MICROFONO_VIRTUAL.md).
 
-## TTS: no hay voces, SAPI falla o Piper no está disponible
+## TTS: «El TTS seleccionado no existe», no hay voces, SAPI falla o Piper no está disponible
 
-- Windows SAPI usa las voces instaladas en Windows (Configuración → Hora e idioma → Voz). Las voces se consultan una vez por ejecución con PowerShell `-NoProfile -NonInteractive` y tiempo máximo de 30 s; si falla, la app sigue funcionando sin SAPI.
-- Piper se instala con `piper-tts==1.9.2` en el runtime (incluido en el ZIP portable). Sus voces están en `engines\runtime\piper\voices`. Si faltan, ejecuta `setup_engine.ps1`.
-- Las síntesis tienen tiempo máximo (SAPI 120 s, Piper 180 s); si se agota, el proceso se termina y el elemento queda como *Error* con el motivo.
+- El error «El TTS seleccionado no existe» se corrigió en la rama de reparación: la selección guardada se reconcilia con el catálogo real y, si el motor/voz ya no existe, se muestra un aviso y se elige uno disponible (nunca en silencio). Un borrador con id huérfano se recupera creando uno nuevo al guardar o generar.
+- Windows SAPI usa las voces instaladas en Windows (Configuración → Hora e idioma → Voz). El catálogo se cachea y se refresca con el botón **Actualizar voces**; muestra estado y motivo por motor (Listo, No instalado, Sin voces/modelos, Dependencias incompletas, Error de inicialización).
+- Piper se instala con `piper-tts==1.9.2` en el runtime (incluido en el ZIP portable). Sus voces están en `engines\runtime\piper\voices`. Si faltan, ejecuta `setup_engine.ps1`. El backend valida motor y voz contra el catálogo real antes de generar.
+- Las síntesis tienen tiempo máximo (SAPI 120 s, Piper 180 s); si se agota, el proceso se termina y el elemento queda como *Error* con el motivo. Si la app se cerró durante una generación, al reiniciar el elemento pasa a *Error* para no quedar bloqueado en «generando».
 
 ## Base de datos o archivos dañados
 

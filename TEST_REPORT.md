@@ -219,3 +219,78 @@ Script real `test-output/admin-persist-test.mjs` con app final, almacén tempora
 - [x] **Nuevo release corregido:** `v1.0.0-beta.2` prerelease id `501324575` con ZIP y `SHA256SUMS.txt` verificados vía API (digest y tamaño coincidentes).
 - [x] **Compilación portable funciona:** ZIP extraído y prueba portable 5/5.
 - [x] **Pruebas reales ejecutadas:** unitarias Rust 12/12, frontend 6/6, Python 7/7, E2E 20/20, entrenamiento real, persistencia/lockout, cancelación re-verificada, portable 5/5.
+
+## 9. Reparación TTS y tiempo real — rama `fix/tts-realtime-audio-optimization` (2026-12-28)
+
+**Rama:** `fix/tts-realtime-audio-optimization` (desde `main` `9d47227`), sin integrar ni publicar.
+**Entorno:** mismo equipo i5-6200U, 4 hilos, sin GPU NVIDIA ni VB-CABLE; micrófono y salida USB
+Audio Device disponibles. Detalle técnico en [docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_REAL.md).
+
+### 9.1 Resultados
+
+| Prueba | Resultado | Evidencia |
+|---|---|---|
+| `cargo test --lib -- --test-threads=1` | **19/19 OK** (12,65 s) | 5 pruebas nuevas de tiempo real + 2 de TTS + 12 previas |
+| `cargo fmt -- --check` | **OK** | sin diferencias |
+| `cargo build --release --features custom-protocol` | **OK** (8m 11s) | `src-tauri/target/release/par2-rvc.exe` |
+| `npm test` | **21/21 OK** | 5 TTS + 8 tiempo real + 8 utilidades |
+| `npm run build` | **OK** (14,09 s) | `dist/` |
+| `python -m unittest discover -s engines\worker\tests -p test_*.py` | **21/21 OK** | 13 previas + 8 de política automática/pitch |
+| `tests/integration/realtime_worker_smoke.py --device cpu --blocks 2` (protocolo legacy 2/3) | **OK** `PAR2_SMOKE_RESULT ok:true` | 2 bloques de 400 ms, 16000 muestras finitas, worker exit 0 |
+| `tests/integration/realtime_worker_protocol.py` (protocolo 4/5 real) | **OK** | `test-output/realtime-proc.json`: auto 1200→1600 ms con `block_frame_16k` 25600, duplicado ignorado, silencio 0,0 s, pitch bloqueado 0 st (F0 153,25 Hz), RTF 3,12, exit 0 |
+| Motores TTS directos | **OK** | SAPI es 3,208 s / 30,855 s; Piper es 2,426 s; Piper en 4,156 s → MP3 4,232 s |
+| E2E `tests/e2e/tts-realtime-fix.mjs` (app release, temporal verificado) | **11/11 OK** | `test-output/tts-realtime-fix-results.json`: catálogo real con estados, SAPI corto/largo, Piper es/en/MP3, errores claros, id huérfano en autosave/generate, UI reconcilia selección inválida con aviso y sintetiza, persistencia tras recargar, controles auto/manual/VAD/pitch/AstraF0 |
+| E2E `tests/e2e/realtime-session-fix.mjs` (app release, temporal verificado) | **OK** | `test-output/realtime-session-fix-results.json` y `test-output/realtime-session-recording.wav` |
+| E2E `tests/e2e/compat-fix.mjs` (importar modelo/dataset + conversión real) | **OK** | `test-output/compat-fix-results.json`: 4 audios importados; WAV→MP3 9,09 s en 58 s CPU; registrado en Grabaciones |
+| Escucha humana, GPU CUDA/DirectML física, VB-CABLE | **NO VERIFICADO** | hardware ausente / sin escucha subjetiva en este entorno |
+
+### 9.2 Sesiones reales de tiempo real (E2E sobre el binario release)
+
+- **Automático (CPU):** carga 20,3 s; bloque inicial 1200 ms, contexto 500 ms, crossfade 50 ms,
+  F0 AstraF0, VAD y pitch automático activos. A los ~16 s: 4 bloques enviados, 3 entregados,
+  **0 duplicados**, 8 descartes de entrada obsoleta, 0 descartes de reproducción, 0 overruns,
+  3 episodios de underrun (CPU lenta), latencia medida 7176 ms (pico 7708 ms), inferencia media
+  4363 ms (p50 4304, p95 4562), RTF 3,651, desglose HuBERT 742,9 / índice 6,6 / pitch 11,9 /
+  prep 2,6 / modelo 3598,7 / resample 0,4 ms. Grabación WAV PCM16 48 kHz mono de 4,800 s
+  (460 844 B) verificada con ffprobe; parada limpia; sin procesos huérfanos.
+- **Manual:** bloque 600 ms, contexto 700 ms, crossfade 60 ms, pitch +3 st, `autoConfig=false`;
+  0 cambios automáticos; 2 bloques entregados, **0 duplicados**, 9 descartes de entrada,
+  latencia medida 4581 ms; parada limpia.
+- **Almacén real:** verificado intacto tras las E2E (recuentos originales e `integrity_check ok`).
+
+### 9.3 Comparativa antes/después (mismo modelo y CPU; ver docs/TTS_TIEMPO_REAL.md §5.1)
+
+| Bloque/contexto | Antes (inferencia/wall) | Después (proceso medio) | RTF después |
+|---|---|---|---|
+| 400 / 1000 ms | 1449 / 1452 ms | 1562,7 ms | 3,91 |
+| 600 / 500 ms | 1974 / 1980 ms | 1728,3 ms | 2,88 |
+| 1200 / 500 ms | 3440 / 3442 ms | 3088,5 ms | 2,57 |
+| 1200 / 1000 ms | 3401 / 3405 ms | 3121,1 ms | 2,60 |
+| 1200 / 500 ms sin vocoder | — | 3042,9 ms | 2,54 |
+
+Evidencias: `test-output/bench-realtime-t4.json` (antes) y `test-output/bench-after-t4.json`
+(después). Conclusión honesta: en este CPU el RTF sigue siendo > 1 (2,5–3,9); no se alcanza
+tiempo real. La mejora es de arquitectura (colas acotadas, descarte controlado de obsoletos,
+cero duplicados, latencia medida y aviso de hardware insuficiente); el vocoder de fase añade
+~15 ms/bloque medido. En GPU compatible el modo automático parte de 250 ms.
+
+### 9.4 Incidencias y observaciones
+
+- **Aislamiento de E2E:** el primer intento usó `bootstrap.json` con la clave `storageRoot` en
+  lugar de `storage_root`; la app ignoró el bootstrap y escribió en el almacén real. Se detuvo
+  la app, se restauró la base de datos y ajustes desde la copia de seguridad creada al arrancar
+  (`par2rvc-20261228-181137.db`) y se eliminaron únicamente los archivos creados por las
+  pruebas (modelo importado, 7 audios TTS, 1 grabación, logs de tiempo real y el backup del
+  arranque de prueba). Verificado: `integrity_check ok`, personaje original único, 1 modelo,
+  0 elementos TTS, 3 grabaciones originales, 4 copias previas. Las E2E se repitieron con
+  `{"storage_root": "..."}` sin BOM y comprobando dentro de la app (`get_settings`) que el
+  almacén activo era el temporal; al terminar, el almacén real siguió intacto.
+- **Pruebas Rust en paralelo:** la ejecución completa no serial mostró 2 fallos intermitentes
+  de pruebas previas no relacionadas (`security::activation_lifecycle_expiry_and_reactivation`
+  por su ventana de 0,00002 días y `process::timeout_kills_process_and_marks_error` por un
+  umbral de 8 s bajo carga); ambas pasaron aisladas y en la ejecución serial 19/19.
+- **`ui-smoke.mjs` completo:** no se re-ejecutó entero en esta pasada; se actualizó el paso de
+  tiempo real para pulsar «Manual» antes de fijar el bloque. Las E2E focalizadas cubren TTS,
+  sesiones reales y compatibilidad de conversión/importación.
+- **Pendiente:** escucha humana de `test-output/realtime-session-recording.wav`, sesión larga
+  y `ui-smoke` completo en equipo con GPU; no integrar ni publicar sin autorización.

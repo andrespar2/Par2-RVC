@@ -7,7 +7,7 @@ use crate::state::AppState;
 use crate::storage::{clean_path, now_iso, safe_file_name, sha256_file};
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, StreamConfig};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use rtrb::{Consumer, Producer, RingBuffer};
 use rubato::{FftFixedIn, Resampler};
 use serde::{Deserialize, Serialize};
@@ -17,11 +17,15 @@ use std::io::{BufWriter, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+/// Tamano maximo de audio convertido encolado para reproduccion (ms). Si un bloque
+/// completo no cabe (o superaria este margen), se descarta el bloque entero.
+const MAX_PLAYBACK_BUFFER_MS: f64 = 4000.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
@@ -39,6 +43,14 @@ pub struct RealtimeParams {
     pub extra_ms: u32,
     pub monitor: bool,
     pub record: bool,
+    /// Modo automatico de bloque/contexto (calibra y adapta con mediciones reales).
+    pub auto_config: bool,
+    /// VAD por energia: en silencio no se infiere y se drena la cola de crossfade.
+    pub vad_enabled: bool,
+    /// Recomendacion automatica de pitch (semitonos) bloqueada una vez por sesion.
+    pub pitch_auto: bool,
+    /// Algoritmo F0: "auto" o "astraf0" (RMVPE/FCPE no estan incluidos en el runtime).
+    pub f0_method: String,
 }
 
 impl Default for RealtimeParams {
@@ -57,6 +69,10 @@ impl Default for RealtimeParams {
             extra_ms: 2500,
             monitor: true,
             record: false,
+            auto_config: true,
+            vad_enabled: true,
+            pitch_auto: false,
+            f0_method: "auto".into(),
         }
     }
 }
@@ -66,12 +82,24 @@ pub struct RealtimeStats {
     pub input_rms: AtomicU32,
     pub output_rms: AtomicU32,
     pub latency_ms: AtomicU32,
+    pub latency_peak_ms: AtomicU32,
+    pub processing_ms: AtomicU32,
+    pub queued_ms: AtomicU32,
+    pub playback_ms: AtomicU32,
     pub infer_ms: AtomicU32,
     pub underruns: AtomicU64,
     pub overruns: AtomicU64,
     pub dropped: AtomicU64,
+    pub dropped_input: AtomicU64,
+    pub dropped_playback: AtomicU64,
+    pub duplicates: AtomicU64,
     pub frames: AtomicU64,
+    pub blocks_sent: AtomicU64,
     pub started: Mutex<Option<Instant>>,
+    /// Ultimo mensaje `stats` agregado del worker Python (desgloses, percentiles, auto, pitch).
+    pub worker_stats: Mutex<Option<Value>>,
+    /// Ultima configuracion usada notificada por `reconfigured`.
+    pub last_config: Mutex<Option<Value>>,
 }
 
 impl RealtimeStats {
@@ -81,7 +109,15 @@ impl RealtimeStats {
         s
     }
     pub fn set_f32(slot: &AtomicU32, value: f32) {
-        slot.store(value.max(0.0).to_bits(), Ordering::Relaxed);
+        slot.store(
+            if value.is_finite() {
+                value.max(0.0)
+            } else {
+                0.0
+            }
+            .to_bits(),
+            Ordering::Relaxed,
+        );
     }
     pub fn get_f32(slot: &AtomicU32) -> f32 {
         f32::from_bits(slot.load(Ordering::Relaxed))
@@ -94,24 +130,226 @@ impl RealtimeStats {
                 None => 0.0,
             }
         };
-        json!({
+        let worker = self.worker_stats.lock().clone();
+        let config = self.last_config.lock().clone();
+        let infer_from_worker = worker
+            .as_ref()
+            .and_then(|w| w.get("avg_infer_ms").and_then(|v| v.as_f64()))
+            .filter(|v| *v > 0.0)
+            .map(|v| v as f32);
+        let infer_ms = infer_from_worker.unwrap_or_else(|| Self::get_f32(&self.infer_ms));
+        let mut value = json!({
             "inputRms": Self::get_f32(&self.input_rms),
             "outputRms": Self::get_f32(&self.output_rms),
             "latencyMs": Self::get_f32(&self.latency_ms),
-            "inferMs": Self::get_f32(&self.infer_ms),
+            "latencyPeakMs": Self::get_f32(&self.latency_peak_ms),
+            "processingMs": Self::get_f32(&self.processing_ms),
+            "queuedMs": Self::get_f32(&self.queued_ms),
+            "playbackBufferMs": Self::get_f32(&self.playback_ms),
+            "inferMs": infer_ms,
             "underruns": self.underruns.load(Ordering::Relaxed),
             "overruns": self.overruns.load(Ordering::Relaxed),
             "dropped": self.dropped.load(Ordering::Relaxed),
+            "droppedInput": self.dropped_input.load(Ordering::Relaxed),
+            "droppedPlayback": self.dropped_playback.load(Ordering::Relaxed),
+            "duplicates": self.duplicates.load(Ordering::Relaxed),
             "frames": self.frames.load(Ordering::Relaxed),
+            "blocksSent": self.blocks_sent.load(Ordering::Relaxed),
             "elapsedSeconds": elapsed,
-        })
+        });
+        if let Some(w) = worker {
+            value["worker"] = w;
+        }
+        if let Some(c) = config {
+            value["config"] = c;
+        }
+        value
     }
+}
+
+/// Resultado de aceptar una salida con secuencia del worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputSeqResult {
+    /// Secuencia nueva y creciente: se procesa una unica vez.
+    Accepted(Instant),
+    /// Secuencia repetida o antigua: se descarta y se contabiliza.
+    Duplicate,
+}
+
+/// Bloque capturado pendiente de enviar al worker.
+#[derive(Debug)]
+pub struct PendingBlock {
+    pub seq: u64,
+    pub samples: Vec<f32>,
+    pub created_at: Instant,
+}
+
+#[derive(Debug)]
+pub enum FlowAction {
+    Send(PendingBlock),
+    Stop,
+}
+
+struct FlowState {
+    stopped: bool,
+    next_seq: u64,
+    in_flight: Option<(u64, Instant)>,
+    pending: Option<PendingBlock>,
+    last_output_seq: u64,
+    feedback_underruns: u64,
+    feedback_dropped: u64,
+}
+
+/// Control de flujo entre captura, escritura TCP y salida del worker.
+///
+/// - Como maximo hay un bloque en vuelo en el worker; mientras tanto solo se conserva
+///   el ultimo bloque capturado (slot de ultimo-gana). Los intermedios se descartan
+///   de forma controlada y contabilizada: nunca se acumula audio obsoleto.
+/// - La salida solo se acepta si su secuencia es estrictamente creciente; cualquier
+///   secuencia repetida o antigua se rechaza (cero audio duplicado).
+pub struct FlowControl {
+    state: Mutex<FlowState>,
+    cv: Condvar,
+}
+
+impl FlowControl {
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(FlowState {
+                stopped: false,
+                next_seq: 1,
+                in_flight: None,
+                pending: None,
+                last_output_seq: 0,
+                feedback_underruns: 0,
+                feedback_dropped: 0,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    /// Encola el ultimo bloque capturado. Nunca bloquea en red. Devuelve
+    /// `(seq, reemplazo_obsoleto)`; `reemplazo_obsoleto` es true si se descarto un
+    /// bloque pendiente anterior que ya no se enviara.
+    pub fn submit(&self, samples: Vec<f32>) -> (u64, bool) {
+        let mut st = self.state.lock();
+        if st.stopped {
+            return (0, false);
+        }
+        let seq = st.next_seq;
+        st.next_seq = st.next_seq.saturating_add(1);
+        let block = PendingBlock {
+            seq,
+            samples,
+            created_at: Instant::now(),
+        };
+        let replaced = st.pending.replace(block).is_some();
+        self.cv.notify_all();
+        (seq, replaced)
+    }
+
+    /// Llamado por el hilo escritor: espera hasta que no haya bloque en vuelo y haya
+    /// uno pendiente, o hasta que la sesion se detenga.
+    pub fn next_action(&self, stop: &AtomicBool) -> FlowAction {
+        let mut st = self.state.lock();
+        loop {
+            if st.stopped || stop.load(Ordering::SeqCst) {
+                return FlowAction::Stop;
+            }
+            if st.in_flight.is_none() {
+                if let Some(pending) = st.pending.take() {
+                    st.in_flight = Some((pending.seq, pending.created_at));
+                    return FlowAction::Send(pending);
+                }
+            }
+            let _ = self.cv.wait_for(&mut st, Duration::from_millis(50));
+        }
+    }
+
+    /// Registra una salida con secuencia. Acepta solo secuencias crecientes y libera
+    /// el vuelo cuando corresponde para enviar el siguiente bloque mas reciente.
+    pub fn on_output(&self, seq: u64) -> OutputSeqResult {
+        let mut st = self.state.lock();
+        // Solo es valida la salida del bloque que realmente esta en vuelo y con una
+        // secuencia estrictamente creciente. Cualquier otra (repetida, antigua o de un
+        // bloque descartado que nunca se envio) se rechaza y se contabiliza aparte.
+        let Some((inflight_seq, at)) = st.in_flight else {
+            return OutputSeqResult::Duplicate;
+        };
+        if seq <= st.last_output_seq || seq != inflight_seq {
+            return OutputSeqResult::Duplicate;
+        }
+        st.last_output_seq = seq;
+        st.in_flight = None;
+        self.cv.notify_all();
+        OutputSeqResult::Accepted(at)
+    }
+
+    /// Compatibilidad con workers antiguos (tipo 3 sin secuencia).
+    pub fn on_legacy_output(&self) -> Instant {
+        let mut st = self.state.lock();
+        let (seq, at) = st.in_flight.take().unwrap_or((0, Instant::now()));
+        st.last_output_seq = st.last_output_seq.max(seq).saturating_add(1);
+        self.cv.notify_all();
+        at
+    }
+
+    pub fn push_feedback(&self, underruns: u64, dropped: u64) {
+        if underruns == 0 && dropped == 0 {
+            return;
+        }
+        let mut st = self.state.lock();
+        st.feedback_underruns = st.feedback_underruns.saturating_add(underruns);
+        st.feedback_dropped = st.feedback_dropped.saturating_add(dropped);
+    }
+
+    pub fn take_feedback(&self) -> Option<(u64, u64)> {
+        let mut st = self.state.lock();
+        if st.feedback_underruns == 0 && st.feedback_dropped == 0 {
+            return None;
+        }
+        let u = st.feedback_underruns;
+        let d = st.feedback_dropped;
+        st.feedback_underruns = 0;
+        st.feedback_dropped = 0;
+        Some((u, d))
+    }
+
+    pub fn begin_stop(&self) {
+        let mut st = self.state.lock();
+        st.stopped = true;
+        st.pending = None;
+        self.cv.notify_all();
+    }
+}
+
+/// Latencia medida de extremo a extremo desde el inicio del bloque capturado hasta
+/// que termina de reproducirse: edad del bloque + cola de reproduccion + duracion del bloque.
+fn measured_latency_ms(age_ms: f64, queued_ms: f64, block_audio_ms: f64) -> f64 {
+    age_ms.max(0.0) + queued_ms.max(0.0) + block_audio_ms.max(0.0)
+}
+
+/// Decide si un bloque completo cabe en el ring de reproduccion sin superar el margen.
+fn playback_block_fits(
+    free_slots: usize,
+    capacity: usize,
+    block_samples: usize,
+    out_sr: u32,
+    max_buffer_ms: f64,
+) -> bool {
+    if block_samples == 0 || free_slots < block_samples || out_sr == 0 {
+        return block_samples == 0;
+    }
+    let occupied = capacity.saturating_sub(free_slots);
+    let queued_ms = occupied as f64 / out_sr as f64 * 1000.0;
+    let block_ms = block_samples as f64 / out_sr as f64 * 1000.0;
+    queued_ms + block_ms <= max_buffer_ms
 }
 
 pub struct RealtimeSession {
     pub stop_flag: Arc<AtomicBool>,
     pub stop_tx: Sender<()>,
-    pub stop_writer: TcpStream,
+    pub flow: Arc<FlowControl>,
     pub handles: Vec<JoinHandle<()>>,
     pub stats: Arc<RealtimeStats>,
     pub info: Value,
@@ -369,9 +607,9 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
             "Selecciona un modelo RVC para la conversion en tiempo real.".into(),
         ));
     }
-    if !(50..=2000).contains(&params.block_ms) {
+    if !(100..=2000).contains(&params.block_ms) {
         return Err(AppError::Message(
-            "El tamano de bloque debe estar entre 50 y 2000 ms.".into(),
+            "El tamano de bloque debe estar entre 100 y 2000 ms.".into(),
         ));
     }
     if !(10..=500).contains(&params.crossfade_ms) {
@@ -383,6 +621,13 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
         return Err(AppError::Message(
             "El contexto extra debe estar entre 500 y 6000 ms.".into(),
         ));
+    }
+    let f0_method = params.f0_method.trim().to_lowercase();
+    if !["", "auto", "astraf0"].contains(&f0_method.as_str()) {
+        return Err(AppError::Message(format!(
+            "Algoritmo F0 «{}» no compatible con este motor. Algoritmos disponibles: AstraF0 (auto/astraf0). RMVPE y FCPE no estan incluidos en el runtime.",
+            params.f0_method
+        )));
     }
     if !(-24..=24).contains(&params.pitch) {
         return Err(AppError::Message(
@@ -520,6 +765,11 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
         "crossfade_ms": params.crossfade_ms,
         "extra_ms": params.extra_ms,
         "formant": 0.0,
+        "auto_config": params.auto_config,
+        "vad_enabled": params.vad_enabled,
+        "pitch_auto": params.pitch_auto,
+        "f0_method": if f0_method.is_empty() { "auto" } else { f0_method.as_str() },
+        "protocol": 4,
     });
     if let Err(e) = write_frame(&mut writer, 1, load.to_string().as_bytes()) {
         kill_pid(worker_pid);
@@ -590,18 +840,63 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
         .and_then(|v| v.as_str())
         .unwrap_or("cpu")
         .to_string();
+    let configured_block_ms = ready
+        .get("block_ms")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(params.block_ms as f64);
+    let configured_extra_ms = ready
+        .get("extra_ms")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(params.extra_ms as f64);
+    let configured_crossfade_ms = ready
+        .get("crossfade_ms")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(params.crossfade_ms as f64);
+    let ready_auto_config = ready.get("auto_config").cloned().unwrap_or(Value::Null);
+    let ready_pitch = ready.get("pitch").cloned().unwrap_or(Value::Null);
+    let ready_config = ready.get("config").cloned().unwrap_or(Value::Null);
+    let f0_method_ready = ready
+        .get("f0_method")
+        .and_then(|v| v.as_str())
+        .unwrap_or("astraf0")
+        .to_string();
+    let f0_methods_available = ready
+        .get("f0_methods_available")
+        .cloned()
+        .unwrap_or_else(|| json!(["astraf0"]));
+    let worker_version = ready
+        .get("worker_version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let block_frame_16k_atomic = Arc::new(AtomicUsize::new(block_frame_16k.max(160)));
     let stop_flag = Arc::new(AtomicBool::new(false));
     let stats = Arc::new(RealtimeStats::new());
+    let flow = Arc::new(FlowControl::new());
+    {
+        let mut cfg = ready_config.clone();
+        if let Some(obj) = cfg.as_object_mut() {
+            if !obj.contains_key("auto_config") {
+                obj.insert("auto_config".into(), ready_auto_config.clone());
+            }
+            if !obj.contains_key("pitch") {
+                obj.insert("pitch".into(), ready_pitch.clone());
+            }
+        }
+        *stats.last_config.lock() = Some(cfg);
+    }
     let error_flag: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
     // Canal de parada para el hilo de captura (los demas hilos usan stop_flag + cierre TCP).
     let (h_stop_tx, h_stop_rx) = mpsc::channel::<()>();
 
     // --- Ring buffer de captura (callback -> relay) ---
     let cap_capacity = (input_sr as usize * 2).max(8192);
-    let (mut cap_prod, mut cap_cons) = RingBuffer::<f32>::new(cap_capacity);
+    let (cap_prod, mut cap_cons) = RingBuffer::<f32>::new(cap_capacity);
     // --- Ring buffer de reproduccion (feeder -> callback) ---
-    let (mut play_prod, mut play_cons) =
-        RingBuffer::<f32>::new(((out_sr.max(48000) as usize) * 2).max(16384));
+    // Capacidad acotada a 6 s para admitir bloques de hasta 2000 ms + crossfade sin
+    // bloquear el callback; el exceso se controla descartando bloques completos.
+    let play_capacity = ((out_sr.max(48000) as usize) * 6).max(32768);
+    let (mut play_prod, play_cons) = RingBuffer::<f32>::new(play_capacity);
     let playback_started = Arc::new(AtomicBool::new(false));
 
     // --- Hilo de captura ---
@@ -797,17 +1092,82 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
         )));
     }
 
-    // --- Hilo relay: captura -> remuestreo 16k -> worker ---
+    // --- Hilo escritor: envia al worker como maximo un bloque en vuelo ---
+    // Posee el unico extremo de escritura del socket para que los comandos (feedback,
+    // stop) y el audio nunca se entrelacen. Si el worker esta ocupado, el relay sigue
+    // capturando y el bloque pendiente se sustituye por el mas reciente (ultimo-gana).
+    let writer_flow = Arc::clone(&flow);
+    let writer_stop_flag = Arc::clone(&stop_flag);
+    let writer_stats = Arc::clone(&stats);
+    let writer_error = Arc::clone(&error_flag);
+    let writer_state = Arc::clone(state);
+    let writer_handle = std::thread::Builder::new()
+        .name("par2-worker-writer".into())
+        .spawn(move || {
+            let mut writer = writer;
+            loop {
+                match writer_flow.next_action(&writer_stop_flag) {
+                    FlowAction::Stop => {
+                        let _ = write_frame(&mut writer, 1, b"{\"cmd\":\"stop\"}");
+                        break;
+                    }
+                    FlowAction::Send(block) => {
+                        if let Some((u, d)) = writer_flow.take_feedback() {
+                            let msg = json!({
+                                "cmd": "feedback",
+                                "underruns": u,
+                                "dropped": d,
+                            });
+                            if let Err(e) = write_frame(&mut writer, 1, msg.to_string().as_bytes())
+                            {
+                                if !writer_stop_flag.load(Ordering::Relaxed) {
+                                    let text = format!(
+                                        "Se perdio la conexion con el motor de conversion: {e}"
+                                    );
+                                    *writer_error.lock() = Some(text.clone());
+                                    writer_state.emit(
+                                        "realtime://error",
+                                        json!({"message": text, "fatal": true}),
+                                    );
+                                }
+                                writer_stop_flag.store(true, Ordering::SeqCst);
+                                writer_flow.begin_stop();
+                                break;
+                            }
+                        }
+                        let mut payload = Vec::with_capacity(8 + block.samples.len() * 4);
+                        payload.extend_from_slice(&block.seq.to_le_bytes());
+                        for s in &block.samples {
+                            payload.extend_from_slice(&s.to_le_bytes());
+                        }
+                        if let Err(e) = write_frame(&mut writer, 4, &payload) {
+                            if !writer_stop_flag.load(Ordering::Relaxed) {
+                                let text = format!(
+                                    "Se perdio la conexion con el motor de conversion: {e}"
+                                );
+                                *writer_error.lock() = Some(text.clone());
+                                writer_state.emit(
+                                    "realtime://error",
+                                    json!({"message": text, "fatal": true}),
+                                );
+                            }
+                            writer_stop_flag.store(true, Ordering::SeqCst);
+                            writer_flow.begin_stop();
+                            break;
+                        }
+                        writer_stats.blocks_sent.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+        })
+        .map_err(|e| AppError::Message(format!("No se pudo crear el hilo de envio: {e}")))?;
+
+    // --- Hilo relay: captura -> remuestreo 16k -> bloques con secuencia (sin bloquear en red) ---
     let relay_stop_flag = Arc::clone(&stop_flag);
     let relay_stats = Arc::clone(&stats);
     let relay_error = Arc::clone(&error_flag);
-    let relay_state = Arc::clone(state);
-    let mut relay_writer = writer
-        .try_clone()
-        .map_err(|e| AppError::Message(format!("No se pudo duplicar el socket para envio: {e}")))?;
-    let stop_writer = writer.try_clone().map_err(|e| {
-        AppError::Message(format!("No se pudo duplicar el socket para parada: {e}"))
-    })?;
+    let relay_flow = Arc::clone(&flow);
+    let relay_block_atomic = Arc::clone(&block_frame_16k_atomic);
     let relay_handle = std::thread::Builder::new()
         .name("par2-relay".into())
         .spawn(move || {
@@ -822,7 +1182,8 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
                 };
             let mut raw_chunk = vec![0.0f32; (input_sr / 100).max(64) as usize];
             let mut resampled_scratch: Vec<f32> = Vec::with_capacity(4096);
-            let mut block16k: Vec<f32> = Vec::with_capacity(block_frame_16k);
+            let mut block16k: Vec<f32> =
+                Vec::with_capacity(relay_block_atomic.load(Ordering::Acquire));
             while !relay_stop_flag.load(Ordering::Relaxed) {
                 let mut got = 0usize;
                 while got < raw_chunk.len() {
@@ -835,39 +1196,43 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
                     }
                 }
                 if got == 0 {
-                    std::thread::sleep(Duration::from_millis(2));
+                    std::thread::sleep(Duration::from_millis(1));
                     continue;
                 }
                 resampled_scratch.clear();
                 resampler.push(&raw_chunk[..got], &mut resampled_scratch);
                 block16k.extend_from_slice(&resampled_scratch);
-                if block16k.len() >= block_frame_16k {
-                    let rms = rms_of(&block16k[..block_frame_16k]);
-                    RealtimeStats::set_f32(&relay_stats.input_rms, rms);
-                    let payload = &block16k[..block_frame_16k];
-                    let bytes: Vec<u8> = payload.iter().flat_map(|s| s.to_le_bytes()).collect();
-                    if let Err(e) = write_frame(&mut relay_writer, 2, &bytes) {
-                        if !relay_stop_flag.load(Ordering::Relaxed) {
-                            let msg =
-                                format!("Se perdio la conexion con el motor de conversion: {e}");
-                            *relay_error.lock() = Some(msg.clone());
-                            relay_state.emit("realtime://error", json!({"message": msg}));
-                        }
-                        relay_stop_flag.store(true, Ordering::SeqCst);
+                loop {
+                    // El tamano de bloque puede cambiar en caliente en modo automatico.
+                    let target = relay_block_atomic.load(Ordering::Acquire).max(160);
+                    if block16k.len() < target {
                         break;
                     }
-                    block16k.drain(..block_frame_16k);
+                    let block: Vec<f32> = block16k.drain(..target).collect();
+                    let rms = rms_of(&block);
+                    RealtimeStats::set_f32(&relay_stats.input_rms, rms);
+                    let (seq, replaced) = relay_flow.submit(block);
+                    if seq == 0 {
+                        break;
+                    }
+                    if replaced {
+                        // Bloque capturado obsoleto reemplazado por el mas reciente.
+                        relay_stats.dropped.fetch_add(1, Ordering::Relaxed);
+                        relay_stats.dropped_input.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
             }
         })
         .map_err(|e| AppError::Message(format!("No se pudo crear el hilo de envio: {e}")))?;
 
-    // --- Hilo feeder: worker -> remuestreo salida -> volumen -> ring / grabacion ---
+    // --- Hilo feeder: worker -> validacion por secuencia -> remuestreo -> ring / grabacion ---
     let feed_stop_flag = Arc::clone(&stop_flag);
     let feed_stats = Arc::clone(&stats);
     let feed_error = Arc::clone(&error_flag);
     let feed_state = Arc::clone(state);
     let feed_started = Arc::clone(&playback_started);
+    let feed_flow = Arc::clone(&flow);
+    let feed_block_atomic = Arc::clone(&block_frame_16k_atomic);
     let volume = params.volume;
     let monitor = params.monitor;
     let record = params.record;
@@ -927,20 +1292,66 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
             let mut scratch: Vec<f32> = Vec::with_capacity(8192);
             let mut resampled: Vec<f32> = Vec::with_capacity(8192);
             let mut written_samples: u64 = 0;
-            let mut avg_infer = 0.0f32;
             let mut frames_seen: u64 = 0;
             let mut last_err_emit = Instant::now();
+            let mut last_underruns_reported: u64 = 0;
+            let mut last_dropped_reported: u64 = 0;
             'outer: loop {
                 if feed_stop_flag.load(Ordering::Relaxed) && rec_partial.is_none() && !monitor {
                     break;
                 }
+                // Enviar al worker el delta de cortes/descartes para la adaptacion automatica.
+                let u_now = feed_stats.underruns.load(Ordering::Relaxed);
+                let d_now = feed_stats.dropped.load(Ordering::Relaxed);
+                if u_now > last_underruns_reported || d_now > last_dropped_reported {
+                    feed_flow.push_feedback(
+                        u_now.saturating_sub(last_underruns_reported),
+                        d_now.saturating_sub(last_dropped_reported),
+                    );
+                    last_underruns_reported = u_now;
+                    last_dropped_reported = d_now;
+                }
                 match recv_frame(&mut reader) {
-                    Ok(Some((3, payload))) => {
+                    Ok(Some((kind, payload))) if kind == 5 || kind == 3 => {
+                        let created_at;
+                        let sample_bytes: &[u8];
+                        if kind == 5 {
+                            if payload.len() < 8 {
+                                feed_stats.duplicates.fetch_add(1, Ordering::Relaxed);
+                                continue;
+                            }
+                            let seq = u64::from_le_bytes([
+                                payload[0], payload[1], payload[2], payload[3],
+                                payload[4], payload[5], payload[6], payload[7],
+                            ]);
+                            match feed_flow.on_output(seq) {
+                                OutputSeqResult::Accepted(at) => {
+                                    created_at = at;
+                                    sample_bytes = &payload[8..];
+                                }
+                                OutputSeqResult::Duplicate => {
+                                    // Secuencia repetida o antigua: no se reproduce ni graba otra vez.
+                                    feed_stats.duplicates.fetch_add(1, Ordering::Relaxed);
+                                    continue;
+                                }
+                            }
+                        } else {
+                            // Compatibilidad con workers antiguos (sin secuencia).
+                            created_at = feed_flow.on_legacy_output();
+                            sample_bytes = &payload[..];
+                        }
+                        let age_ms = created_at.elapsed().as_secs_f64() * 1000.0;
                         scratch.clear();
-                        scratch.extend(payload.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])));
+                        scratch.extend(
+                            sample_bytes
+                                .chunks_exact(4)
+                                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+                        );
                         if scratch.is_empty() {
                             continue;
                         }
+                        let block_audio_ms =
+                            scratch.len() as f64 / tgt_sr_for_feed.max(1) as f64 * 1000.0;
                         resampled.clear();
                         resampler.push(&scratch, &mut resampled);
                         for s in resampled.iter_mut() {
@@ -950,13 +1361,38 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
                             let rms = rms_of(&resampled);
                             RealtimeStats::set_f32(&feed_stats.output_rms, rms);
                         }
+                        let mut queued_after_ms = 0.0f64;
                         if monitor {
-                            feed_started.store(true, Ordering::Relaxed);
-                            for &s in &resampled {
-                                if play_prod.push(s).is_err() {
-                                    feed_stats.dropped.fetch_add(1, Ordering::Relaxed);
+                            let fits = playback_block_fits(
+                                play_prod.slots(),
+                                play_capacity,
+                                resampled.len(),
+                                out_sr,
+                                MAX_PLAYBACK_BUFFER_MS,
+                            );
+                            if fits && !resampled.is_empty() {
+                                feed_started.store(true, Ordering::Relaxed);
+                                let mut failed = false;
+                                for &s in &resampled {
+                                    if play_prod.push(s).is_err() {
+                                        failed = true;
+                                        break;
+                                    }
                                 }
+                                if failed {
+                                    feed_stats.dropped.fetch_add(1, Ordering::Relaxed);
+                                    feed_stats.dropped_playback.fetch_add(1, Ordering::Relaxed);
+                                }
+                            } else if !resampled.is_empty() {
+                                // No cabe entero o superaria el margen: se descarta el bloque
+                                // completo; nunca se inserta medio bloque ni se bloquea el audio.
+                                feed_stats.dropped.fetch_add(1, Ordering::Relaxed);
+                                feed_stats.dropped_playback.fetch_add(1, Ordering::Relaxed);
                             }
+                            let occupied = play_capacity.saturating_sub(play_prod.slots());
+                            queued_after_ms =
+                                occupied as f64 / out_sr.max(1) as f64 * 1000.0;
+                            RealtimeStats::set_f32(&feed_stats.playback_ms, queued_after_ms as f32);
                         }
                         if let Some(w) = wav.as_mut() {
                             for &s in &resampled {
@@ -968,23 +1404,68 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
                         }
                         frames_seen += 1;
                         feed_stats.frames.store(frames_seen, Ordering::Relaxed);
-                        let queued_ms = if monitor {
-                            let capacity = ((out_sr.max(48000) as usize) * 2).max(16384);
-                            (capacity.saturating_sub(play_prod.slots())) as f32 / out_sr.max(1) as f32 * 1000.0
+                        let total_latency = measured_latency_ms(age_ms, queued_after_ms, block_audio_ms);
+                        let prev = RealtimeStats::get_f32(&feed_stats.latency_ms) as f64;
+                        let smooth = if prev <= 0.0 {
+                            total_latency
                         } else {
-                            0.0
+                            prev * 0.7 + total_latency * 0.3
                         };
-                        let latency = latency_hint_ms + avg_infer as f64 + queued_ms as f64;
-                        RealtimeStats::set_f32(&feed_stats.latency_ms, latency as f32);
+                        RealtimeStats::set_f32(&feed_stats.latency_ms, smooth as f32);
+                        RealtimeStats::set_f32(&feed_stats.processing_ms, age_ms as f32);
+                        RealtimeStats::set_f32(&feed_stats.queued_ms, queued_after_ms as f32);
+                        let peak_bits = (total_latency as f32).to_bits();
+                        if peak_bits > feed_stats.latency_peak_ms.load(Ordering::Relaxed) {
+                            feed_stats.latency_peak_ms.store(peak_bits, Ordering::Relaxed);
+                        }
                     }
                     Ok(Some((1, payload))) => {
                         let msg: Value = serde_json::from_slice(&payload).unwrap_or(json!({}));
                         match msg.get("type").and_then(|v| v.as_str()).unwrap_or("") {
                             "stats" => {
-                                let infer_ms = msg.get("infer_ms").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-                                let avg = msg.get("avg_infer_ms").and_then(|v| v.as_f64()).unwrap_or(infer_ms as f64) as f32;
-                                avg_infer = avg;
-                                RealtimeStats::set_f32(&feed_stats.infer_ms, avg);
+                                let infer = msg
+                                    .get("avg_infer_ms")
+                                    .and_then(|v| v.as_f64())
+                                    .unwrap_or_else(|| {
+                                        msg.get("infer_ms").and_then(|v| v.as_f64()).unwrap_or(0.0)
+                                    }) as f32;
+                                RealtimeStats::set_f32(&feed_stats.infer_ms, infer);
+                                *feed_stats.worker_stats.lock() = Some(msg.clone());
+                            }
+                            "reconfigured" => {
+                                if let Some(bf) = msg.get("block_frame_16k").and_then(|v| v.as_u64()) {
+                                    if bf >= 160 {
+                                        feed_block_atomic.store(bf as usize, Ordering::Release);
+                                    }
+                                }
+                                let config = json!({
+                                    "kind": msg.get("kind"),
+                                    "block_ms": msg.get("block_ms"),
+                                    "block_ms_effective": msg.get("block_ms_effective"),
+                                    "block_frame_16k": msg.get("block_frame_16k"),
+                                    "extra_ms": msg.get("extra_ms"),
+                                    "crossfade_ms": msg.get("crossfade_ms"),
+                                    "reason": msg.get("reason"),
+                                    "auto_config": msg.get("auto_config"),
+                                    "pitch": msg.get("pitch"),
+                                    "pitch_used": msg.get("pitch_used"),
+                                    "f0_method": msg.get("f0_method"),
+                                });
+                                *feed_stats.last_config.lock() = Some(config);
+                                let mut ws = feed_stats.worker_stats.lock();
+                                if let Some(w) = ws.as_mut() {
+                                    if let Some(obj) = w.as_object_mut() {
+                                        if let Some(ac) = msg.get("auto_config") {
+                                            obj.insert("auto_config".into(), ac.clone());
+                                        }
+                                        if let Some(p) = msg.get("pitch") {
+                                            obj.insert("pitch".into(), p.clone());
+                                        }
+                                        if let Some(pu) = msg.get("pitch_used") {
+                                            obj.insert("pitch_used".into(), pu.clone());
+                                        }
+                                    }
+                                }
                             }
                             "error" => {
                                 let message = msg.get("message").and_then(|v| v.as_str()).unwrap_or("Error del motor RVC").to_string();
@@ -992,6 +1473,7 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
                                 feed_state.emit("realtime://error", json!({"message": message, "fatal": true}));
                                 if msg.get("fatal").and_then(|v| v.as_bool()).unwrap_or(false) {
                                     feed_stop_flag.store(true, Ordering::SeqCst);
+                                    feed_flow.begin_stop();
                                     break 'outer;
                                 }
                             }
@@ -1074,10 +1556,20 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
         "inputSampleRate": input_sr,
         "outputSampleRate": out_sr,
         "targetSampleRate": tgt_sr,
-        "blockMs": params.block_ms,
+        "blockMs": configured_block_ms,
         "blockMsEffective": block_ms_effective,
         "blockFrame16k": block_frame_16k,
+        "extraMs": configured_extra_ms,
+        "crossfadeMs": configured_crossfade_ms,
         "latencyHintMs": latency_hint_ms,
+        "autoConfig": ready_auto_config,
+        "config": ready_config,
+        "pitch": ready_pitch,
+        "pitchAuto": params.pitch_auto,
+        "vadEnabled": params.vad_enabled,
+        "f0Method": f0_method_ready,
+        "f0MethodsAvailable": f0_methods_available,
+        "workerVersion": worker_version,
         "engineDevice": engine_device,
         "monitor": monitor,
         "record": record,
@@ -1090,7 +1582,13 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
     });
 
     let recording_path_for_session = recording_path.clone();
-    let mut handles = vec![cap_handle, relay_handle, feed_handle, stats_handle];
+    let mut handles = vec![
+        cap_handle,
+        writer_handle,
+        relay_handle,
+        feed_handle,
+        stats_handle,
+    ];
     if let Some(h) = play_handle {
         handles.push(h);
     }
@@ -1100,7 +1598,7 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
     let session = RealtimeSession {
         stop_flag,
         stop_tx: h_stop_tx,
-        stop_writer,
+        flow,
         handles,
         stats,
         info: info.clone(),
@@ -1162,18 +1660,21 @@ fn build_output<T>(
 where
     T: SizedSample + FromSample<f32>,
 {
+    // Los underruns se cuentan como episodios (racha de callback sin datos), no como
+    // muestras, para que el diagnostico no infle el contador con un solo corte.
+    let mut underrun_active = false;
     device
         .build_output_stream(
             config,
             move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
                 let started_now = started.load(Ordering::Relaxed);
-                let mut under = 0u64;
+                let mut under_this_callback = false;
                 for frame in data.chunks_mut(channels.max(1)) {
                     let sample = match consumer.pop() {
                         Ok(v) => v,
                         Err(_) => {
                             if started_now {
-                                under += 1;
+                                under_this_callback = true;
                             }
                             0.0
                         }
@@ -1183,8 +1684,15 @@ where
                         *slot = out;
                     }
                 }
-                if under > 0 {
-                    stats.underruns.fetch_add(under, Ordering::Relaxed);
+                if started_now {
+                    if under_this_callback {
+                        if !underrun_active {
+                            underrun_active = true;
+                            stats.underruns.fetch_add(1, Ordering::Relaxed);
+                        }
+                    } else if !data.is_empty() {
+                        underrun_active = false;
+                    }
                 }
             },
             err_fn,
@@ -1199,9 +1707,10 @@ pub fn stop(state: &Arc<AppState>) -> AppResult<Value> {
             "No hay ninguna sesion de tiempo real activa.".into(),
         ));
     };
-    // 1) Pedir al worker que termine y despertar hilos.
-    let _ = write_frame(&mut session.stop_writer, 1, b"{\"cmd\":\"stop\"}");
+    // 1) Pedir al worker que termine y despertar hilos. El hilo escritor envia el
+    // comando `stop` (unico dueno del socket de escritura) al despertarse.
     session.stop_flag.store(true, Ordering::SeqCst);
+    session.flow.begin_stop();
     let _ = session.stop_tx.send(());
     // 2) Esperar a que el worker cierre; si no, terminar su arbol de procesos.
     let wait_until = Instant::now() + Duration::from_secs(6);
@@ -1224,8 +1733,7 @@ pub fn stop(state: &Arc<AppState>) -> AppResult<Value> {
     let error = session.error_flag.lock().clone();
     let worker_pid = session.worker_pid;
     // Si el worker no cierra el socket tras matarlo, el join del feeder podria bloquearse;
-    // para evitarlo, cerramos la conexion de parada y esperamos con un limite razonable.
-    drop(session.stop_writer);
+    // esperamos con un limite razonable antes de forzar la salida.
     let join_deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let all_done = session.handles.iter().all(|h| h.is_finished());
@@ -1323,23 +1831,257 @@ pub fn status(state: &AppState) -> Value {
     }
 }
 
+/// Copia los parametros de la sesion a los ajustes persistidos, conservando tanto los
+/// valores manuales como las preferencias de modo automatico/manual y pitch.
+pub fn apply_realtime_settings(
+    settings: &mut crate::models::RealtimeSettings,
+    params: &RealtimeParams,
+) {
+    settings.input_device = params.input_device.clone();
+    settings.output_device = params.output_device.clone();
+    settings.model_id = params.model_id.clone();
+    settings.pitch = params.pitch;
+    settings.index_rate = params.index_rate;
+    settings.protect = params.protect;
+    settings.rms_mix_rate = params.rms_mix_rate;
+    settings.volume = params.volume;
+    settings.block_ms = params.block_ms;
+    settings.crossfade_ms = params.crossfade_ms;
+    settings.extra_ms = params.extra_ms;
+    settings.monitor = params.monitor;
+    settings.auto_config = params.auto_config;
+    settings.vad_enabled = params.vad_enabled;
+    settings.pitch_auto = params.pitch_auto;
+    settings.f0_method = params.f0_method.clone();
+}
+
 pub fn update_settings_from_session(
     state: &Arc<AppState>,
     params: &RealtimeParams,
 ) -> AppResult<()> {
     let mut settings = state.settings();
-    settings.realtime.input_device = params.input_device.clone();
-    settings.realtime.output_device = params.output_device.clone();
-    settings.realtime.model_id = params.model_id.clone();
-    settings.realtime.pitch = params.pitch;
-    settings.realtime.index_rate = params.index_rate;
-    settings.realtime.protect = params.protect;
-    settings.realtime.rms_mix_rate = params.rms_mix_rate;
-    settings.realtime.volume = params.volume;
-    settings.realtime.block_ms = params.block_ms;
-    settings.realtime.crossfade_ms = params.crossfade_ms;
-    settings.realtime.extra_ms = params.extra_ms;
-    settings.realtime.monitor = params.monitor;
+    apply_realtime_settings(&mut settings.realtime, params);
     state.save_settings(settings)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flow_control_limits_in_flight_and_keeps_only_latest_pending() {
+        let flow = Arc::new(FlowControl::new());
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let (seq1, replaced) = flow.submit(vec![1.0, 1.0]);
+        assert_eq!(seq1, 1);
+        assert!(!replaced);
+        let first = flow.next_action(&stop);
+        match first {
+            FlowAction::Send(block) => {
+                assert_eq!(block.seq, 1);
+                assert_eq!(block.samples.len(), 2);
+            }
+            FlowAction::Stop => panic!("se esperaba envio del primer bloque"),
+        }
+
+        // Mientras el primero esta en vuelo, solo se conserva el ultimo capturado.
+        let (seq2, replaced2) = flow.submit(vec![2.0]);
+        assert_eq!(seq2, 2);
+        assert!(!replaced2);
+        let (seq3, replaced3) = flow.submit(vec![3.0]);
+        assert_eq!(seq3, 3);
+        assert!(
+            replaced3,
+            "el pendiente anterior debe descartarse como obsoleto"
+        );
+
+        let flow_thread = Arc::clone(&flow);
+        let stop_thread = Arc::clone(&stop);
+        let (tx, rx) = mpsc::channel::<u64>();
+        let handle = std::thread::spawn(move || {
+            if let FlowAction::Send(block) = flow_thread.next_action(&stop_thread) {
+                let _ = tx.send(block.seq);
+            }
+        });
+        // El escritor no puede adelantar otro bloque hasta recibir la salida del primero.
+        assert!(rx.recv_timeout(Duration::from_millis(80)).is_err());
+
+        match flow.on_output(1) {
+            OutputSeqResult::Accepted(_) => {}
+            OutputSeqResult::Duplicate => panic!("la secuencia 1 es nueva"),
+        }
+        // Salida duplicada/antigua: se rechaza y se cuenta aparte (no se reproduce dos veces).
+        assert_eq!(flow.on_output(1), OutputSeqResult::Duplicate);
+        // Al liberar el vuelo, el siguiente enviado es el ultimo capturado (seq 3), no seq 2.
+        assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), 3);
+        handle.join().unwrap();
+
+        // Secuencias antiguas tambien se rechazan.
+        assert_eq!(flow.on_output(2), OutputSeqResult::Duplicate);
+        assert!(matches!(flow.on_output(3), OutputSeqResult::Accepted(_)));
+
+        stop.store(true, Ordering::SeqCst);
+        flow.begin_stop();
+        assert!(matches!(flow.next_action(&stop), FlowAction::Stop));
+    }
+
+    #[test]
+    fn flow_control_no_duplicate_replay_after_ack() {
+        let flow = FlowControl::new();
+        let stop = AtomicBool::new(false);
+        flow.submit(vec![0.5]);
+        let created = match flow.next_action(&stop) {
+            FlowAction::Send(block) => block.created_at,
+            FlowAction::Stop => panic!("no deberia detenerse"),
+        };
+        let accepted = match flow.on_output(1) {
+            OutputSeqResult::Accepted(at) => at,
+            OutputSeqResult::Duplicate => panic!("primera salida debe aceptarse"),
+        };
+        assert_eq!(accepted, created);
+        for _ in 0..5 {
+            assert_eq!(flow.on_output(1), OutputSeqResult::Duplicate);
+        }
+        // No hay nada mas pendiente ni en vuelo: el escritor espera hasta stop.
+        let flow = Arc::new(flow);
+        let flow2 = Arc::clone(&flow);
+        let (tx, rx) = mpsc::channel();
+        let stop2 = Arc::new(AtomicBool::new(false));
+        let stop_clone = Arc::clone(&stop2);
+        let h = std::thread::spawn(move || {
+            let action = flow2.next_action(&stop_clone);
+            let _ = tx.send(matches!(action, FlowAction::Stop));
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(80)).is_err());
+        stop2.store(true, Ordering::SeqCst);
+        flow.begin_stop();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(1)).unwrap(), true);
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn feedback_accumulates_and_is_taken_once() {
+        let flow = FlowControl::new();
+        flow.push_feedback(1, 0);
+        flow.push_feedback(2, 3);
+        assert_eq!(flow.take_feedback(), Some((3, 3)));
+        assert_eq!(flow.take_feedback(), None);
+        flow.push_feedback(0, 0);
+        assert_eq!(flow.take_feedback(), None);
+    }
+
+    #[test]
+    fn latency_and_playback_buffer_policies_are_exact() {
+        assert!((measured_latency_ms(120.5, 30.0, 400.0) - 550.5).abs() < 1e-9);
+        assert!((measured_latency_ms(-10.0, -5.0, -1.0) - 0.0).abs() < 1e-9);
+
+        let sr = 48000u32;
+        let capacity = sr as usize * 6;
+        let block_2s = sr as usize * 2;
+        // Ring vacio: cabe un bloque de 2000 ms completo.
+        assert!(playback_block_fits(
+            capacity, capacity, block_2s, sr, 4000.0
+        ));
+        // Con 2.5 s ya encolados, un bloque de 2 s superaria 4 s -> se descarta entero.
+        let occupied = (sr as f64 * 2.5) as usize;
+        assert!(!playback_block_fits(
+            capacity - occupied,
+            capacity,
+            block_2s,
+            sr,
+            4000.0
+        ));
+        // Sin espacio libre suficiente para el bloque completo tampoco se parte el bloque.
+        assert!(!playback_block_fits(1000, capacity, block_2s, sr, 4000.0));
+        // Bloque vacio no requiere espacio.
+        assert!(playback_block_fits(0, capacity, 0, sr, 4000.0));
+    }
+
+    #[test]
+    fn realtime_settings_default_compat_and_mode_persistence() {
+        // JSON antiguo sin los campos nuevos: los defaults deben ser compatibles.
+        let legacy: crate::models::RealtimeSettings = serde_json::from_str(
+            r#"{"pitch": -3, "blockMs": 400, "crossfadeMs": 60, "extraMs": 700}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.pitch, -3);
+        assert_eq!(legacy.block_ms, 400);
+        assert_eq!(legacy.crossfade_ms, 60);
+        assert_eq!(legacy.extra_ms, 700);
+        assert!(legacy.auto_config);
+        assert!(legacy.vad_enabled);
+        assert!(!legacy.pitch_auto);
+        assert_eq!(legacy.f0_method, "auto");
+
+        let legacy_params: RealtimeParams =
+            serde_json::from_str(r#"{"modelId":"m1","blockMs":400}"#).unwrap();
+        assert_eq!(legacy_params.model_id, "m1");
+        assert!(legacy_params.auto_config);
+        assert!(legacy_params.vad_enabled);
+        assert!(!legacy_params.pitch_auto);
+        assert_eq!(legacy_params.f0_method, "auto");
+
+        // El usuario fija valores manuales y desactiva el modo automatico.
+        let mut stored = legacy.clone();
+        let manual = RealtimeParams {
+            input_device: "mic".into(),
+            output_device: "spk".into(),
+            model_id: "m1".into(),
+            pitch: -5,
+            index_rate: 0.4,
+            protect: 0.25,
+            volume: 0.9,
+            block_ms: 600,
+            crossfade_ms: 80,
+            extra_ms: 900,
+            monitor: true,
+            record: false,
+            auto_config: false,
+            vad_enabled: false,
+            pitch_auto: true,
+            f0_method: "astraf0".into(),
+            ..RealtimeParams::default()
+        };
+        apply_realtime_settings(&mut stored, &manual);
+        assert!(!stored.auto_config);
+        assert!(!stored.vad_enabled);
+        assert!(stored.pitch_auto);
+        assert_eq!(stored.f0_method, "astraf0");
+        assert_eq!(stored.block_ms, 600);
+        assert_eq!(stored.extra_ms, 900);
+        assert_eq!(stored.crossfade_ms, 80);
+        assert_eq!(stored.pitch, -5);
+        assert_eq!(stored.input_device, "mic");
+
+        // Serializar y restaurar conserva modo, pitch y controles manuales.
+        let json = serde_json::to_string(&stored).unwrap();
+        let restored: crate::models::RealtimeSettings = serde_json::from_str(&json).unwrap();
+        assert!(!restored.auto_config);
+        assert_eq!(restored.pitch_auto, true);
+        assert_eq!(restored.f0_method, "astraf0");
+        assert_eq!(restored.block_ms, 600);
+        assert_eq!(restored.pitch, -5);
+
+        // Volver al modo automatico no borra los valores manuales guardados:
+        // el worker elige su configuracion inicial y los controles manuales siguen
+        // disponibles al regresar a Manual.
+        let back_to_auto = RealtimeParams {
+            auto_config: true,
+            ..manual.clone()
+        };
+        apply_realtime_settings(&mut stored, &back_to_auto);
+        assert!(stored.auto_config);
+        assert_eq!(stored.block_ms, 600);
+        assert_eq!(stored.crossfade_ms, 80);
+        assert_eq!(stored.extra_ms, 900);
+        // Desactivar la recomendacion automatica de pitch conserva el semitono manual.
+        let mut manual_pitch = back_to_auto;
+        manual_pitch.pitch_auto = false;
+        manual_pitch.pitch = 7;
+        apply_realtime_settings(&mut stored, &manual_pitch);
+        assert!(!stored.pitch_auto);
+        assert_eq!(stored.pitch, 7);
+    }
 }

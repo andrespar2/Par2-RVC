@@ -218,6 +218,10 @@ pub fn recover_interrupted_jobs(db: &Db) {
         "UPDATE training_jobs SET status = 'interrupted', message = 'La aplicacion se cerro durante el entrenamiento. Puedes reanudarlo desde el ultimo checkpoint.', updated_at = ?1 WHERE status IN ('preparing','running','paused')",
         rusqlite::params![now_iso()],
     );
+    let _ = db.lock().execute(
+        "UPDATE tts_items SET status = 'error', error = 'La generacion TTS se interrumpio al cerrar la aplicacion. Puedes volver a generarla.', updated_at = ?1 WHERE status = 'generating'",
+        rusqlite::params![now_iso()],
+    );
 }
 
 pub fn ensure_engine_assets_present(engine: &EnginePaths, asset: &str) -> AppResult<()> {

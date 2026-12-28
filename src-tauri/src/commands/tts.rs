@@ -2,27 +2,20 @@ use crate::error::{AppError, AppResult};
 use crate::models::TtsItem;
 use crate::rows::{get_tts_item, list_tts_items as rows_list_tts_items};
 use crate::state::AppState;
-use crate::tts::{self, TtsDraftInput, TtsGenerateInput, TtsVoice};
-use serde_json::{json, Value};
+use crate::tts::{self, TtsDraftInput, TtsGenerateInput};
+use serde_json::Value;
 use std::fs;
 use std::sync::Arc;
 use tauri::State;
 
 #[tauri::command]
-pub async fn get_tts_voices(state: State<'_, Arc<AppState>>) -> AppResult<Value> {
+pub async fn get_tts_voices(
+    state: State<'_, Arc<AppState>>,
+    refresh: Option<bool>,
+) -> AppResult<Value> {
     let state = Arc::clone(&state);
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let voices = tts::list_voices(&state);
-        let piper_installed = state.engine.piper_exe().is_some();
-        let sapi_count = voices.iter().filter(|v| v.engine == "sapi").count();
-        let piper_count = voices.iter().filter(|v| v.engine == "piper").count();
-        json!({
-            "voices": voices,
-            "engines": [
-                {"id": "sapi", "name": "Windows SAPI", "available": sapi_count > 0, "voices": sapi_count, "description": "Voces locales instaladas en Windows. No requiere descargas. La entonacion (pitch) no es ajustable; usa la velocidad y el pitch RVC."},
-                {"id": "piper", "name": "Piper (neuronal local)", "available": piper_installed && piper_count > 0, "voices": piper_count, "description": if piper_installed { "Sintesis neuronal ONNX local, sin conexion." } else { "Dependencia pendiente: ejecuta scripts\\setup_engine.ps1 para instalar Piper y sus voces." }},
-            ],
-        })
+        tts::catalog(&state, refresh.unwrap_or(false))
     })
     .await
     .map_err(|e| AppError::Message(format!("No se pudieron listar las voces TTS: {e}")))?;

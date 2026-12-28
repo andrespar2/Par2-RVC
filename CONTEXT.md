@@ -399,3 +399,62 @@ temporal vacío; la prueba genera credenciales aleatorias efímeras. Tras las pr
   contraseña no se guarda en el repositorio, documentación, logs ni artefactos. El ZIP publicado
   no incluye `TEST_REPORT.md`; aun así, la credencial expuesta en el historial de Git quedó
   invalidada por la rotación.
+
+## R. Rama `fix/tts-realtime-audio-optimization` (2026-12-28, sin integrar ni publicar)
+
+Detalle completo, diagnóstico, arquitectura y evidencias en **`docs/TTS_TIEMPO_REAL.md`**.
+`main` permanece intacta en `9d47227`; no se ha integrado ni publicado nada.
+
+- **Estado inicial:** `main` limpia en `9d47227` (beta.2); rama nueva creada desde ahí.
+- **TTS — causa raíz:** el id `par2rvc.tts.currentId.v2` persistido en `localStorage` podía
+  apuntar a un borrador inexistente (error «no existe»); la normalización motor/voz/idioma se
+  ejecutaba una sola vez; la caché SAPI no se invalidaba; el backend no validaba motor/voz.
+- **TTS — solución:** `tts::catalog(refresh)` con estados/motivos por motor; validación
+  `validate_engine_and_voice` antes de generar (sin cambio silencioso); recuperación de id
+  huérfano creando borrador nuevo; `reconcileTtsSelection` + aviso visible y sincronización de
+  `currentId`; `recover_interrupted_jobs` marca `generating` como `error`; botón «Actualizar
+  voces» invalida caché SAPI. Motores: SAPI y Piper.
+- **Tiempo real — causa raíz:** el relay escribía TCP sincrónicamente y el worker síncrono no
+  leía el siguiente bloque mientras infería (contrapresión → `overruns` y audio obsoleto); sin
+  secuencias; ring de salida de 2 s con descarte por muestra; latencia estimada; sin VAD; sin
+  reconfiguración en caliente; en CPU i5-6200U la inferencia tarda 2,5–3,9× el bloque.
+- **Tiempo real — solución:** protocolo retrocompatible 2/3 + nuevo 4/5 con `seq u64`;
+  `FlowControl` con máximo 1 bloque en vuelo + slot último-gana (descarta obsoletos
+  contabilizados); hilo escritor único con condvar; salida aceptada solo si coincide con la
+  secuencia en vuelo y es creciente (duplicados rechazados); ring de salida de 6 s con descarte
+  por bloque completo y margen de 4000 ms; underruns como episodios; latencia medida real
+  (bloque + edad + cola); VAD por energía (−55 dBFS) que omite inferencia y drena la cola;
+  SOLA + vocoder de fase con fallback temporal; precalentamiento forzado; `realloc` en
+  caliente preservando contexto; estadísticas agregadas con percentiles y desglose; feedback
+  de cortes al worker.
+- **Automático/Manual:** `autoConfig` (por defecto activo) elige bloque/contexto inicial por
+  dispositivo (CPU 1200/500, CUDA 250/750, DirectML 400/500), sube con >85 % sostenido (4
+  muestras, 6 s), baja solo con <40 % tras 8 muestras/12 s y sin volver a un tamaño fallido;
+  al máximo marca `hardware_insufficient`/`stable=false` con motivo. En Manual el worker no
+  modifica nada y Rust valida rangos; ambos modos y los valores manuales se persisten en
+  `RealtimeSettings` (compatible con JSON antiguo).
+- **Pitch/F0:** AstraF0 es el único algoritmo F0 del runtime (RMVPE/FCPE no están incluidos y
+  no se simulan). `pitchAuto` (desactivado por defecto) acumula F0 mediana de entrada (≥1 s
+  sonoro, ≥3 bloques), recomienda `round(12·log2(155/f0))` limitado a ±12 st y bloquea la
+  recomendación una vez por sesión; el semitono manual −24…+24 se conserva siempre.
+- **Applio:** conceptos adaptados (MIT, © 2026 AI Hispano): `phase_vocoder`, drenaje de cola,
+  bloque automático y umbral 155 Hz; aviso completo en `engines/worker/THIRD_PARTY_NOTICES.md`.
+- **Dependencias:** ninguna añadida, eliminada ni actualizada.
+- **Pruebas reales (2026-12-28):** Rust serial 19/19; frontend 21/21; build OK; Python 21/21;
+  integración legacy OK; integración protocolo 4/5 OK (auto 1200→1600 ms, duplicado ignorado,
+  silencio 0,0 s, pitch bloqueado, exit 0); E2E TTS/UI 11/11; E2E sesiones reales tiempo real
+  automático y manual OK (0 duplicados, 8–9 descartes de entrada obsoleta, latencia medida,
+  grabación WAV verificada, sin huérfanos, almacén real intacto); E2E compatibilidad
+  importación/conversión WAV→MP3 OK (58 s CPU). Evaluación auditiva humana, GPU y VB-CABLE:
+  **NO VERIFICADO**.
+- **Incidente de aislamiento en pruebas:** el primer intento E2E usó `bootstrap.json` con
+  `storageRoot` en vez de `storage_root` y la app usó el almacén real. Se restauró el estado
+  exacto previo desde la copia de seguridad creada al arrancar (base de datos, ajustes y
+  archivos; solo los datos originales) y se repitieron las E2E con `{"storage_root":"..."}`
+  sin BOM verificando `storageRoot` temporal dentro de la app; el almacén real quedó intacto.
+  Para futuras E2E: usar siempre la clave `storage_root` (snake_case).
+- **Commits:** `04b7717` TTS, `92c3ea9` worker/config, `8d891cd` Rust tiempo real,
+  `2981e2b` UI tiempo real, `947526d` pruebas, más commit de documentación.
+- **Pendiente / continuación:** escucha humana de `test-output/realtime-session-recording.wav`;
+  sesión larga y `ui-smoke` completo en equipo con GPU; no integrar en `main` ni publicar
+  release sin autorización.

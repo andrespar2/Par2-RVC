@@ -193,7 +193,8 @@ export const realtimeStatus = () => invoke<RealtimeStatus>("realtime_status");
 // ---------------------------------------------------------------------------
 // TTS
 // ---------------------------------------------------------------------------
-export const getTtsVoices = () => invoke<TtsVoicesResponse>("get_tts_voices");
+export const getTtsVoices = (refresh = false) =>
+  invoke<TtsVoicesResponse>("get_tts_voices", { refresh });
 export interface TtsDraftPayload {
   id?: string | null;
   text: string;
