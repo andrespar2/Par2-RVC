@@ -10,6 +10,7 @@ pub async fn realtime_start(
     state: State<'_, Arc<AppState>>,
     params: RealtimeParams,
 ) -> AppResult<Value> {
+    state.security.require_active()?;
     let state_task = Arc::clone(&state);
     let params_for_settings = params.clone();
     let info = tauri::async_runtime::spawn_blocking(move || realtime::start(&state_task, params))

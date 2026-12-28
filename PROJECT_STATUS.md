@@ -1,116 +1,64 @@
 # Estado del proyecto Par2 RVC
 
-**Última actualización:** 2026-12-27 (UTC) / 28/12/2026 madrugada local.
-**Versión:** 1.0.0.
-**Entorno validado:** Windows 10 Pro 19045 x64 · Intel Core i5-6200U (2 núcleos / 4 hilos) · 7,9 GB RAM · Intel HD Graphics 520 · **sin GPU NVIDIA/CUDA** · 685 GB libres.
+**Última actualización:** 2026-12-28 (UTC).
 
-> Este documento distingue entre lo **implementado**, lo **verificado realmente** y lo **no verificado** por limitaciones del entorno. Par2 RVC no se declara «completado» en los criterios que dependen de hardware ausente (GPU NVIDIA/CUDA, cable VB-CABLE físico) ni en los flujos que no se ejecutaron de principio a fin.
+**Versión en desarrollo:** `1.0.0-beta.2` (rama `fix/auditoria-beta2`).
 
-## 1. Resumen de implementación
+**Versión publicada de referencia:** `1.0.0` (etiqueta/release conservados; etiqueta `v1.0.0-beta.1` → `f0219da`).
+
+**Entorno validado:** Windows 10 Pro 19045 x64 · Intel Core i5-6200U (2 núcleos / 4 hilos) · 7,9 GB RAM · Intel HD Graphics 520 · **sin GPU NVIDIA/CUDA** · **sin VB-CABLE**.
+
+> Este documento distingue lo **implementado**, lo **verificado realmente** y lo **NO VERIFICADO** por limitaciones del entorno. El detalle de pruebas está en [TEST_REPORT.md](TEST_REPORT.md) y [docs/PRUEBAS.md](docs/PRUEBAS.md).
+
+## 1. Resumen de implementación (beta.2)
 
 | Módulo | Implementado | Verificado | Notas |
 |---|---|---|---|
-| Interfaz Tauri 2 + React/TS en español (10 secciones) | Sí | **Sí** | E2E real sobre WebView2; capturas en `docs/capturas/`; 0 errores de consola |
-| Inicio (hardware, sonda, checklist, actividad) | Sí | **Sí** | Sonda real, CPU/RAM/GPU, contadores, actividad |
-| Entrenamiento RVC real (dataset, motor, checkpoints, eventos) | Sí | **Parcial** | Worker real: 1 época efectiva en CPU, checkpoints, índice, modelo validado. Flujo completo pausar/reanudar/cancelar desde la UI no ejecutado; 2.ª época no completada |
-| Biblioteca de personajes y modelos | Sí | **Sí** | Importación validada de `.pth` + `.index`, activación, detalle, avatar, exportación ZIP, integridad SHA-256, duplicado y borrado implementados; importación y detalle verificados en vivo |
-| Conversión en tiempo real (CPAL + Rubato + worker TCP) | Sí | **Parcial** | Worker aislado: 3/3 bloques correctos. App real: sesión con 9 bloques y grabación WAV. En esta CPU la inferencia es ~7× más lenta que el tiempo real: cortes esperados y advertidos |
-| Salida a dispositivo virtual (VB-CABLE…) | Sí | **No verificado** | No hay cable virtual instalado; se verificó la salida al dispositivo real; enrutado a VB-CABLE documentado y detectado por nombre |
-| Conversión de grabaciones (lotes, WAV/MP3/FLAC, ondas) | Sí | **Sí** | WAV→MP3 real con modelo RVC (155 s para 12,5 s en CPU); resultado en Grabaciones; UI de comparación con ondas |
-| Texto a voz (SAPI + Piper) en dos etapas con RVC | Sí | **Sí** | TTS+RVC real en la app (Piper + RVC); SAPI directo verificado; 2 voces SAPI y 3 Piper detectadas |
-| Grabaciones (listar, reproducir, renombrar, exportar, borrar) | Sí | **Sí** | UI y reproducción con onda verificadas en E2E |
-| Historial de actividades | Sí | **Sí** | Registro y filtros; capturas E2E |
-| Sincronización GitHub secuencial | Sí | **Sí (manual)** | Prueba real: 8/8 trabajos, 55 MB por Releases, manifiesto y limpieza. Auto-sync y reintentos en vivo no ejercitados; cubiertos por unitarias/código |
-| Configuración (motor, almacenamiento, defaults) | Sí | **Sí** | Sonda y ajustes verificados; migración de almacenamiento implementada, no ejecutada en vivo con datos grandes |
-| Persistencia SQLite WAL, migraciones, backups, atómica | Sí | **Sí** | Unitarias v1→v4 + persistencia entre reinicios de la app (modelo, dataset, TTS, conversión reutilizados) |
-| Motor de IA aislado y portable | Sí | **Sí** | RVC WebUI + runtime Python 3.12 + pesos + ffmpeg + Piper; empaquetado en ZIP portable |
-| Empaquetado portable Windows x64 | Sí | **Sí** | Ver sección 5 |
-| Publicación en GitHub Releases | Sí | **Sí** | Ver sección 5 |
-| Documentación en español | Sí | **Sí** | README, docs/, PROJECT_STATUS, CHANGELOG |
+| Interfaz Tauri 2 + React/TS en español (9 secciones) | Sí | **Sí** | E2E real sobre WebView2; 0 errores de consola; sin GitHub en la navegación. |
+| Eliminación de GitHub dentro de la app | Sí | **Sí** | Sin panel, tipos, API, comandos, dependencias ni worker en segundo plano; tablas históricas sin uso conservadas. |
+| Gestor central de procesos (`process.rs`) | Sí | **Sí** | Registro, estados, PID, fechas, salida/error, captura de stdout/stderr, timeouts, kill-tree con `sysinfo` (sin `taskkill`), `shutdown_all` al salir. Unitarias 2/2. |
+| Entrenamiento RVC real con progreso estructurado | Sí | **Sí** | Eventos `PAR2_PROGRESS` en `train.py`; fases persistidas (`phases_json`, migración v5); prueba real 3 épocas: épocas, pérdidas, checkpoint, cancelación en 4,2 s sin huérfanos, reanudación y modelo v2 validado (TEST_REPORT §5). |
+| TTS (SAPI + Piper) y TTS+RVC | Sí | **Sí** | Caché de voces SAPI, PowerShell `-NonInteractive` con timeouts, Piper por stdin con timeout; E2E TTS+RVC real. |
+| Conversión offline RVC | Sí | **Sí** | Timeout 1800 s; E2E WAV→MP3 real; metadatos IA. |
+| Tiempo real (CPAL + worker TCP) | Sí | **Parcial** | E2E real con sesión, grabación y parada limpia; sin VB-CABLE el enrutado a micrófono virtual físico queda **NO VERIFICADO**. |
+| Biblioteca de personajes/modelos | Sí | **Sí** | Importación validada, integridad SHA-256, exportación ZIP; E2E. |
+| Datasets | Sí | **Sí** | Importación con consentimiento, normalización ffmpeg con timeout, rechazos motivados; E2E. |
+| Administración local discreta | Sí | **Sí** | `Ctrl+Alt+Shift+A` y triple clic en versión/Acerca; alta local, login, bloqueo, cambio de contraseña, procesos; E2E UI + unitarias + persistencia tras reinicio + bloqueo 5 intentos real. |
+| Seguridad de credenciales | Sí | **Sí** | Argon2id (64 MiB, t=3, p=1) + DPAPI; sesiones 30 min; bloqueo 5 intentos/300 s; `admin.dat` dañado no re-inicializa; admin real inicializado localmente; sin credenciales en repo/docs/artefactos. |
+| Activación temporal offline | Sí | **Sí** | Estados, fechas/restante, activar/renovar/desactivar, vencimiento real, corrupción/rollback, clock rollback, datos conservados; E2E + unitarias; activación real de 365 días en el equipo del propietario. |
+| Gate de activación + bloqueo backend | Sí | **Sí** | Pantalla completa y `require_active()` en comandos protegidos; comprobado en E2E (save_settings y tts_generate bloqueados). |
+| Créditos e identidad | Sí | **Sí** | «Desarrollado por: andrespar2» en barra lateral, gate, Acerca de y README. |
+| Sonda del motor y DirectML diferido | Sí | **Sí** | Sonda inicial sin DirectML; refresco manual con DirectML; timeouts. |
+| SQLite WAL, migraciones v1→v5, backups | Sí | **Sí** | Migración v5 verificada en unitarias y sobre base real v4 de prueba. |
+| Empaquetado portable beta.2 | Sí | **Sí (5/5)** | ZIP + SHA256SUMS; prueba real extraída con motor, Piper y RVC (TEST_REPORT §7). |
+| Publicación GitHub prerelease beta.2 | Sí (script) | **Ver TEST_REPORT §8** | ZIP + SHA256SUMS; v1.0.0 intacto. |
+| CUDA / DirectML físico / VB-CABLE | Sí (código) | **NO VERIFICADO** | Sin hardware NVIDIA ni cable virtual en el entorno. |
 
-## 2. Pruebas ejecutadas y resultados
+## 2. Correcciones de la auditoría
 
-| Prueba | Resultado |
-|---|---|
-| `cargo fmt --check` | OK |
-| `cargo check` | OK (23 avisos, 0 errores) |
-| `cargo test --release --lib --features custom-protocol` | **10/10** (segunda ejecución final tras correcciones de sync: ver `docs/PRUEBAS.md`) |
-| `npm run build` (tsc + Vite) | OK |
-| `npm test` | **6/6** |
-| `python -m unittest discover -s engines\worker\tests` | **7/7** |
-| Sonda del motor | OK; DirectML básico disponible, **falla en inferencia RVC real** (Intel HD 520) → modo Automático usa CPU |
-| Entrenamiento real smoke (12 clips, CPU) | Época 1 completada (~30 min), checkpoints G/D, índice FAISS (1800 vectores), modelo v2 40 kHz validado. **1 época efectiva**; 2.ª época no completada |
-| `inspect_model.py` | Modelo e índice **válidos** |
-| Conversión offline CPU (13,8 s → WAV) | OK, 779,7 KB, 232,6 s con compilación en paralelo |
-| Conversión offline Automático (3,2 s → WAV) | OK, 204,7 KB, 50,9 s; dispositivo CPU |
-| Conversión app (12,5 s → MP3) | OK, 218.946 bytes, 155,0 s CPU; registrada |
-| Worker tiempo real aislado | 3/3 bloques, 16.000 muestras, finitas y no silenciosas; ~2,8–3,1 s/bloque de 400 ms en CPU |
-| App tiempo real (E2E) | Sesión real, 9 bloques, grabación WAV 1.036.844 bytes; underruns y avisos mostrados |
-| TTS Piper directo | OK (113,5 KB) |
-| TTS SAPI directo | OK (4 audios, 12–14 s) |
-| TTS + RVC en la app | OK: `base.wav` 241 KB + `voz_demo_v2_40_khz.wav` 480,8 KB (5,58 s) |
-| E2E navegación y capturas | 8/8 pasos, 0 errores de consola |
-| E2E sincronización | **17/17 pasos**, 0 errores de consola (`test-output/e2e-results.json`) |
-| GitHub real (rama/release de prueba) | 8/8 encolados y subidos, 0 fallidos, 50,2 s; manifiesto con 8 entradas; release con 2 recursos; limpieza verificada |
-| Paquete portable | Ver sección 5 |
-| Release GitHub v1.0.0 | Ver sección 5 |
+Ver [AUDITORIA_INICIAL.md](AUDITORIA_INICIAL.md). Estado tras beta.2:
 
-## 3. Criterios de aceptación
+- **C-01 (progreso congelado):** corregido y verificado con entrenamiento real (eventos estructurados por batch/época/checkpoint y fases).
+- **C-02 (reanudación sin exportación):** respaldo de exportación mantenido; verificado con cancelación + reanudación reales.
+- **C-03 (GitHub dentro de la app):** eliminado de backend, frontend, dependencias y documentación.
+- **C-04 (sin admin/activación):** implementado, probado en UI y unitarias.
+- **I-01…I-08:** gestor de procesos, sin `taskkill`, timeouts, caché SAPI, sonda sin DirectML inicial, `require_active` en backend, créditos y documentación actualizados.
+- **Hallazgo adicional durante pruebas (beta.2):** deadlock de importación de PyTorch al lanzar el worker de entrenamiento con stdin en tubería (el hilo lector retenía el GIL en Windows). Corregido con sondeo no bloqueante `PeekNamedPipe`; verificado con entrenamiento real.
 
-| # | Criterio | Estado | Evidencia / motivo |
-|---|---|---|---|
-| 1 | La aplicación abre correctamente | **Cumplido** | `.exe` release con frontend embebido abierto y controlado por CDP |
-| 2 | Interfaz funcional en español | **Cumplido** | E2E de las 10 secciones, capturas reales |
-| 3 | Se pueden importar audios | **Cumplido** | 4 audios TTS reales importados y normalizados (WAV 44,1 kHz mono); selección nativa de archivos no automatizada, comando real usado por la UI sí |
-| 4 | Se puede preparar un dataset | **Cumplido** | Dataset con 4 audios, duración, rechazos y consentimiento; visible en Entrenamiento |
-| 5 | Se puede entrenar un modelo RVC real | **Parcial** | Entrenamiento real en CPU con 1 época efectiva, checkpoints, índice y modelo; no se completaron 2 épocas ni el flujo completo desde la UI |
-| 6 | Se puede guardar y cargar un modelo | **Cumplido** | Exportación desde worker, importación/validación en la app, carga en conversión, TTS y tiempo real |
-| 7 | Se pueden convertir grabaciones | **Cumplido** | Conversión real WAV→MP3 con RVC y comparación original/resultado |
-| 8 | Se puede usar el micrófono en tiempo real | **Cumplido con limitación de hardware** | Captura→RVC→salida→grabación real; en esta CPU no alcanza tiempo real (underruns) y se informa |
-| 9 | Se puede enviar audio a un dispositivo virtual compatible | **NO VERIFICADO** | No hay VB-CABLE/VoiceMeeter instalado; la salida al dispositivo elegido funciona, el enrutado virtual físico queda pendiente de probar |
-| 10 | Se puede escribir texto y generar audio con TTS | **Cumplido** | Piper en la app; SAPI directo; detección de voces |
-| 11 | Se puede convertir el audio TTS con RVC | **Cumplido** | Piper + RVC en la app y SAPI + RVC por CLI |
-| 12 | Se guarda automáticamente la información | **Cumplido** | SQLite, escrituras atómicas, ajustes/borradores/resultados persistidos entre reinicios |
-| 13 | Se recuperan los datos tras reiniciar | **Cumplido** | Modelo, dataset, TTS y conversión reutilizados tras relanzar la app |
-| 14 | Se sincronizan archivos con GitHub secuencialmente | **Cumplido** | Cola persistente, 8/8, API de contenidos + Releases, manifiesto |
-| 15 | Se gestionan errores de sincronización | **Parcial** | Clasificación, backoff y reintentos manuales implementados y probados unitariamente; no se provocó un fallo de red real en vivo |
-| 16 | Se compila Release Windows x64 | **Cumplido** | `par2-rvc.exe` 17,5 MB con `custom-protocol` |
-| 17 | Se genera el paquete portable | **Cumplido** | ZIP de 19.631 archivos y ~1,22 GiB; ver sección 5 |
-| 18 | Se comprueba su integridad | **Cumplido** | SHA-256 en `release/SHA256SUMS.txt`; verificado tras publicar |
-| 19 | Se verifica su ejecución en Windows | **Cumplido** | Extraído y ejecutado desde carpeta temporal; 4/4 pasos del portable-check (ver sección 5) |
-| 20 | Se publica recurso descargable en GitHub Releases | **Cumplido** | Release v1.0.0 con ZIP + SHA256SUMS; descarga verificada (sección 5) |
-| 21 | Se documenta el proceso y las limitaciones | **Cumplido** | README, docs/, este archivo y CHANGELOG |
+## 3. Historial conservado
 
-## 4. Limitaciones y dependencias externas
+- **v1.0.0** (publicada): tag anotado `v1.0.0` → `88e4406` → commit `f0219da`; release `v1.0.0` id `500337489` publicado `2026-12-28T04:10:53Z`; recursos `Par2-RVC-Portable-1.0.0.zip` (1 278 597 380 bytes, SHA-256 `c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099`) y `SHA256SUMS.txt`. **No modificada.**
+- **v1.0.0-beta.1**: tag anotado `46eaf58` → `f0219da`, referencia de la versión publicada. **No modificada.**
 
-- **GPU NVIDIA/CUDA**: no disponible en este equipo. El motor portable incluye CPU + DirectML experimental; para CUDA hay que instalar PyTorch CUDA (documentado). Inferencia y entrenamiento CUDA **no verificados**.
-- **DirectML**: experimental; falló en el sintetizador RVC con Intel HD 520. No se usa en modo Automático.
-- **Rendimiento CPU**: entrenamiento ~30 min/época con 12 clips y tiempo real ~7× más lento que el reloj en este i5-6200U. No es una limitación del código sino del hardware.
-- **Micrófono virtual**: requiere instalar VB-CABLE/VoiceMeeter manualmente; no se incluye controlador ni se instala silenciosamente. Prueba con dispositivo virtual físico pendiente.
-- **TTS**: Windows SAPI depende de las voces instaladas en Windows; Piper incluye es_ES, es_MX (repo) y en_US (portable incluye es_ES y en_US). La entonación TTS no es ajustable en estos motores.
-- **GitHub**: la sincronización no propaga borrados ni resuelve conflictos concurrentes; recursos de release limitados a 2 GiB; la prueba usó token de entorno y no el Administrador de credenciales (el guardado con `keyring` está implementado, no verificado con un token nuevo).
-- **Entrenamiento**: RVC `train.train` mostró un desplazamiento de numeración de época (checkpoint `iteration=2` tras la primera época); el worker mitiga el caso «ya entrenado» exportando el modelo desde el último checkpoint. No se completó un entrenamiento de varias épocas para evaluar calidad.
-- **Cobertura**: la UI de selección nativa de archivos, el entrenamiento completo desde la UI, la migración de almacenamiento con datos grandes, el auto-sync en segundo plano y el micrófono virtual físico no se ejecutaron de extremo a extremo.
+## 4. Limitaciones conocidas
 
-## 5. Empaquetado y publicación
+- **CUDA / DirectML físico:** no verificables sin GPU NVIDIA/DirectML; DirectML falló antes en Intel HD 520 y sigue siendo experimental solo en modo GPU explícito.
+- **VB-CABLE / micrófono virtual físico:** no verificado; no se instala ningún controlador.
+- **Protección offline:** DPAPI + Argon2id + ancla de tiempo + revisiones disuaden manipulación casual, pero no son inviolables frente a control del ejecutable, del reloj o de la cuenta de Windows.
+- **Administrador local:** el primer administrador se crea en el equipo; el propietario debe inicializar y activar antes de distribuir un equipo. Un `admin.dat` dañado no permite re-inicialización silenciosa.
+- **Rendimiento CPU:** entrenamiento e inferencia en tiempo real son lentos en este hardware; la UI muestra tiempos reales, cortes y ETA solo cuando es calculable.
+- **Dependencia de datos:** las tablas `sync_queue`/`sync_history` de bases v1.0.0 se conservan sin uso; no afectan al funcionamiento.
 
-- **ZIP portable:** `release/Par2-RVC-Portable-1.0.0.zip`, generado con `scripts/build_portable.ps1 -Version 1.0.0 -SkipBuild -CompressionLevel 1`. Contiene 19.631 archivos (2.166 MB extraídos; ~1,22 GiB / 1,28 GB comprimido, por debajo del límite de 2 GiB por recurso de GitHub Releases). Incluye `Par2-RVC.exe` (17,5 MB, frontend embebido), motor RVC (código + HuBERT + AstraF0 + pesos v2 40k/48k + muestras mute), runtime Python 3.12 con dependencias (sin cabeceras ni `.lib` de PyTorch), `ffmpeg.exe`/`ffprobe.exe`, voces Piper es_ES y en_US, workers, documentación y `LEEME.txt`.
-- **Integridad:** `release/SHA256SUMS.txt` con el SHA-256 del ZIP; el mismo hash se publica en las notas y se verificó de nuevo tras la subida.
-- **Verificación de ejecución portable (real):** ZIP extraído con `tar.exe` en `C:\Users\Usuario\AppData\Local\Temp\opencode\par2-portable-test`; `Par2-RVC.exe` ejecutado desde la carpeta extraída **sin** `PAR2RVC_ENGINE_DIR` y con almacenamiento en una carpeta temporal limpia. Resultado de `tests/e2e/portable-check.mjs`: **4/4 pasos correctos**, 0 fallidos (`test-output/portable-results.json`):
-  1. Interfaz embebida cargada desde `http://tauri.localhost/` (sin Vite ni Node).
-  2. Motor descubierto en `…\Par2-RVC-Portable-1.0.0\engines`; `python_executable` dentro de la carpeta portable; `ok=true`, `missing_assets=[]`, PyTorch 2.4.1+cpu, dispositivo CPU (DirectML disponible solo como modo experimental).
-  3. TTS Piper local desde el runtime portable: `voz_tts.wav` de 3,0 s y 265.380 bytes en 6,4 s.
-  4. `inspect_model` + inferencia RVC reales: modelo importado y validado en 20 s; conversión de `piper-test.wav` (3,2 s) a WAV de 2,62 s y 231.248 bytes en 183 s (CPU, runtime portable recién extraído); salida en el almacenamiento del usuario.
-- **Publicación GitHub:** release **v1.0.0** publicado (2026-12-28T04:10:53Z) en https://github.com/andrespar2/Par2-RVC/releases/tag/v1.0.0, etiqueta `v1.0.0` en el commit `f0219da`, con los recursos:
-  - `Par2-RVC-Portable-1.0.0.zip` — **1.278.597.380 bytes**, id `956227169`, estado `uploaded`, URL: https://github.com/andrespar2/Par2-RVC/releases/download/v1.0.0/Par2-RVC-Portable-1.0.0.zip
-  - `SHA256SUMS.txt` — 95 bytes, id `956264412`, estado `uploaded`.
-- **SHA-256:** `c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099`. Coincide con `SHA256SUMS.txt` (descargado y comparado), con el hash local y con el **digest calculado por GitHub** (`sha256:c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099`). La descarga del ZIP responde `HTTP 200` con `Content-Length: 1278597380`.
+## 5. Evidencias y publicación
 
-## 6. Próximos pasos recomendados
-
-1. Probar en un equipo Windows con NVIDIA/CUDA: entrenamiento con `device=gpu`, inferencia CUDA y tiempo real con bloques de 160–250 ms.
-2. Instalar VB-CABLE y verificar el enrutado de la salida virtual a Discord/OBS.
-3. Completar un entrenamiento de varias épocas desde la UI, incluyendo pausa, reanudación tras cierre y cancelación.
-4. Añadir pruebas E2E que automaticen los diálogos nativos de archivo y el flujo de entrenamiento completo.
-5. Ejercitar en vivo los reintentos de GitHub (cortar red, 5xx) y el modo automático de sincronización.
-6. Evaluar el comportamiento de DirectML en otras GPU o retirarlo si no resulta fiable.
+Ver [TEST_REPORT.md](TEST_REPORT.md) para comandos, fechas, resultados y evidencias (Rust, frontend, Python, E2E, entrenamiento real, persistencia de admin, portable y release).

@@ -1,0 +1,374 @@
+# CONTEXT.md — Memoria técnica de Par2 RVC
+
+> **Documento vivo.** Actualizar tras cada modificación relevante. El código es la fuente
+> principal de verdad; si este documento y el código difieren, corregir este documento y
+> registrarlo en la sección Q.
+
+## A. Instrucciones para futuras IAs
+
+1. Lee este archivo antes de tocar código; empieza por **B (resumen)** y **P (continuación)**.
+2. Identifica la última tarea, los archivos afectados y el siguiente paso pendiente.
+3. Revisa solo los archivos relacionados con la tarea (usa `grep` y lectura por rangos).
+4. Consulta `AUDITORIA_INICIAL.md`, `PROJECT_STATUS.md`, `TEST_REPORT.md`, `CHANGELOG.md`,
+   `README.md` y `docs/` cuando aporten contexto.
+5. Respeta la arquitectura y decisiones de la sección I. **No reconstruyas el proyecto desde
+   cero** ni sustituyas componentes funcionales (RVC, SQLite, audio, TTS, UI) sin ventaja
+   técnica demostrada.
+6. No repitas auditorías completas si este documento está actualizado; si hay incoherencias,
+   investígalas y actualiza el contexto.
+7. Verifica el código real y ejecuta las pruebas relacionadas antes de declarar éxito.
+8. No publiques releases ni subas cambios sin pruebas verificadas. Marca lo no probado como
+   **NO VERIFICADO**.
+9. Nunca escribas credenciales, contraseñas, tokens ni secretos en el repositorio,
+   documentación, logs, argumentos de línea de comandos ni artefactos. Las pruebas E2E usan
+   credenciales aleatorias efímeras en una carpeta de seguridad temporal.
+10. Antes de terminar la sesión: actualiza secciones afectadas, el punto P y añade entrada en Q.
+
+Commits: mensajes en español, pequeños, un cambio lógico por commit, sin fuerza-push, sin
+sobrescribir trabajo ajeno.
+
+## B. Resumen rápido
+
+- **Nombre:** Par2 RVC (`par2-rvc`, Tauri `com.par2rvc.app`). **Crédito:** Desarrollado por: andrespar2.
+- **Descripción:** app de escritorio Windows para entrenar y usar modelos de voz RVC:
+  biblioteca, entrenamiento real, conversión, tiempo real, TTS (SAPI/Piper), grabaciones,
+  historial, administración local con activación temporal 100 % offline.
+- **Tecnologías:** Rust (Tauri 2), React 19 + TypeScript 5.9 + Vite 8, SQLite WAL, Python 3.12
+  aislado (RVC WebUI `918fd76` MIT, PyTorch 2.4.1+cpu, AstraF0, HuBERT, FAISS, Piper 1.9),
+  CPAL/Rubato, `sysinfo`, Argon2id + DPAPI, ffmpeg.
+- **Estado:** **beta.2 en desarrollo/verificación** (rama `fix/auditoria-beta2`). Versión
+  publicada de referencia `1.0.0` intacta; etiqueta `v1.0.0-beta.1` → `f0219da`.
+- **Última actualización:** 2026-12-28.
+- **Último commit relevante:** `3e644c8` (base de la rama; cambios beta.2 en el árbol de trabajo
+  antes de los commits finales).
+- **Tarea en curso:** verificación final (entrenamiento real, persistencia, portable) y release
+  `v1.0.0-beta.2`.
+- **Próximo paso recomendado:** sección P.
+
+## C. Descripción general
+
+Par2 RVC resuelve entrenamiento y conversión de voz con IA en local, sin servidores externos:
+datasets con consentimiento, entrenamiento RVC real con checkpoints y reanudación, conversión
+por lotes, tiempo real por micrófono, TTS local con RVC opcional, biblioteca por personajes,
+grabaciones e historial. En beta.2 se añade administración local discreta y activación temporal
+offline, y se retira GitHub de la aplicación.
+
+**Funcionalidades existentes:** biblioteca (importar/validar/exportar/integridad), datasets,
+entrenamiento RVC real con fases y progreso real, conversión offline, tiempo real con grabación,
+TTS SAPI/Piper (±RVC), grabaciones, historial, configuración (motor, almacenamiento, defaults),
+administración local (setup/login/bloqueo/cambio de contraseña/procesos), activación offline
+(activar/renovar/desactivar por días, vencimiento, corrupción/rollback), gate de activación.
+
+**Limitaciones:** CUDA/DirectML físico y VB-CABLE **NO VERIFICADOS** (hardware ausente); la
+protección offline no es inviolable; CPU lento; un equipo sin admin inicializado puede ser
+inicializado por quien tenga acceso local (el propietario debe hacerlo antes de distribuir).
+
+## D. Arquitectura y funcionamiento
+
+```mermaid
+flowchart LR
+    UI[React 19 + Vite] -->|invoke| CMD[commands/*.rs]
+    UI -->|eventos| EV[Tauri events]
+    CMD --> STATE[AppState]
+    STATE --> SVC[training/tts/convert/realtime/audio/engine]
+    STATE --> SEC[security.rs Argon2id+DPAPI]
+    SVC --> PM[process.rs ProcessManager]
+    SVC --> DB[(SQLite WAL v5)]
+    SVC --> FS[Almacén local]
+    PM -->|spawn/timeout/kill-tree| PY[Workers Python + RVC + Piper + ffmpeg]
+    PY -->|PAR2_EVENT / PAR2_PROGRESS| SVC
+    SVC --> EV
+    SEC --> SF[%LOCALAPPDATA%/Par2RVC/security]
+```
+
+- **Backend Rust (`src-tauri/src`):** `lib.rs` (setup, comandos, `RunEvent::Exit` →
+  `shutdown_background_work`), `state.rs` (`AppState` con `security: Arc<SecurityService>`),
+  `process.rs`, `security.rs`, `training.rs`, `realtime.rs`, `tts.rs`, `convert.rs`, `audio.rs`,
+  `engine.rs`, `storage.rs`, `db.rs` (v5), `rows.rs`, `models.rs`, `commands/` (incluye
+  `admin.rs`; `sync.rs` eliminado).
+- **Frontend (`src/`):** `App.tsx` (gate, panel admin global, atajo `Ctrl+Alt+Shift+A`, toasts
+  globales), `state/AppContext.tsx` (activation polling 8 s, adminOpen), `api.ts`, `types.ts`,
+  `activation.ts`, `components/ActivationGate.tsx`, `components/AdminPanel.tsx`,
+  `pages/TrainingPage.tsx` (fases), `pages/SettingsPage.tsx` (Acerca de + créditos), resto de
+  páginas sin cambios funcionales. `SyncPage.tsx` y `GitHubIcon.tsx` eliminados.
+- **Procesos:** todo proceso externo pasa por `process::manager()` (`run_command` con timeout y
+  captura stdout/stderr; `spawn_child` para larga duración). `kill_tree` usa `sysinfo`, mata
+  hijos→padre, nunca `taskkill.exe`. PowerShell solo SAPI (`-NoProfile -NonInteractive`, caché
+  de voces, timeouts). `CREATE_NO_WINDOW`.
+- **Entrenamiento:** `training_worker.py` orquesta etapas RVC; `train/train.py` emite
+  `PAR2_PROGRESS {event,...}` por stdout (resume, already_trained, epoch_start, batch,
+  epoch_end, checkpoint, complete). El worker lo traduce a eventos `progress` con fracción real
+  `((época-1)+batch/total_batches)/épocas`, ETA solo con avance real y checkpoints. Rust aplica
+  pesos (`preprocess` 0–5 %, `pitch` 5–16 %, `hubert` 16–34 %, `prepare` 34–36 %, `train`
+  36–90 %, `export` 90–92 %, `index` 92–97 %, `verify` 97–99 %), limita a 0.99 mientras está
+  activo, persiste `phases_json` y solo pone 1.0 al exportar/validar. La UI usa `floor` y tope
+  99 % en activo. Cancelación: stdin `cancel` → `TerminateJobObject` (Job Object con
+  `KILL_ON_JOB_CLOSE`); si no responde, hilo acotado de Rust llama a `kill_tree` (~11 s).
+  Pausa: `NtSuspendProcess`/`NtResumeProcess`. Reanudación: `resume=true`, RVC carga último
+  checkpoint; si ya estaba completo, `export_inference_from_checkpoint` reconstruye el `.pth`.
+  **Nota crítica:** el lector de stdin del worker en Windows usa `PeekNamedPipe` + `ReadFile`
+  solo cuando hay datos; iterar `sys.stdin`/`os.read` en un hilo bloqueaba el GIL e impedía
+  importar PyTorch (deadlock real detectado y corregido).
+- **Seguridad/activación:** archivos DPAPI en `%LOCALAPPDATA%\Par2RVC\security`
+  (`admin.dat`, `activation.dat`, `anchor.dat`; override `PAR2RVC_SECURITY_DIR` solo pruebas).
+  Argon2id 64 MiB/t=3/p=1, sal aleatoria; sesiones 30 min; bloqueo 5 fallos/300 s persistido;
+  `admin.dat` corrupto bloquea `setup_admin` (no re-inicializa). Activación con revisión y
+  ancla `max_seen_utc` (escritura ≤60 s), tolerancia rollback 300 s, estados `unactivated`,
+  `active`, `expired`, `inactive`, `corrupt`, `clock_rollback`; reparación solo admin.
+  `activate(days)` admite fracciones mínimas para pruebas internas; UI solo enteros 1–3650.
+- **Frontend gate:** Shell solo si `activation.usable`; si no, `ActivationGate` a pantalla
+  completa con enlace discreto de admin; `AdminPanel` modal siempre accesible por atajo/triple
+  clic; polling 8 s. Backend protegido con `require_active()` en import/export modelos, import
+  datasets, start/resume training, convert, realtime_start, tts_generate, save_settings y
+  change_storage_root.
+- **Almacenamiento:** `%LOCALAPPDATA%\Par2RVC\data` (bootstrap `%APPDATA%\Par2RVC\bootstrap.json`,
+  sin BOM al escribirlo), SQLite WAL v5 (`phases_json` en `training_jobs`), backups (5), escritura
+  atómica. Tablas `sync_queue`/`sync_history` conservadas sin uso.
+
+## E. Estructura de archivos y directorios
+
+| Ruta | Propósito / notas |
+|---|---|
+| `src-tauri/src/process.rs` | Gestor de procesos, timeouts, captura, kill-tree, `shutdown_all`. |
+| `src-tauri/src/security.rs` | Admin Argon2id/DPAPI/sesiones/bloqueo + activación/ancla. |
+| `src-tauri/src/commands/admin.rs` | Comandos Tauri admin/activación; nunca registra contraseñas. |
+| `src-tauri/src/training.rs` | Control de trabajos, parser de eventos, fases, cancelación. |
+| `src-tauri/src/lib.rs` | Setup, comandos registrados, limpieza al salir. |
+| `src-tauri/src/state.rs` | `AppState` con `security`; sin `SyncManager`. |
+| `src-tauri/src/db.rs`, `rows.rs`, `models.rs` | Esquema v5, DTOs; sin tipos Sync. |
+| `src-tauri/src/engine.rs`, `audio.rs`, `convert.rs`, `tts.rs`, `realtime.rs` | Migrados a `process::manager()` con timeouts; TTS con caché SAPI y `-NonInteractive`; sonda DirectML diferida. |
+| `src/App.tsx`, `state/AppContext.tsx`, `api.ts`, `types.ts`, `activation.ts` | Gate, admin global, polling activación, API admin. |
+| `src/components/ActivationGate.tsx`, `AdminPanel.tsx` | Pantalla de activación/vencimiento y panel modal discreto. |
+| `src/pages/TrainingPage.tsx` | Muestra fases, progreso real y tope 99 % activo. |
+| `src/pages/SettingsPage.tsx` | Acerca de, crédito andrespar2, sin GitHub, triple clic versión → admin. |
+| `engines/rvc/train/train.py` | Parche mínimo `PAR2_PROGRESS` + flush antes de `os._exit(0)`. |
+| `engines/worker/training_worker.py` | Job Objects, `PeekNamedPipe`, parser de eventos, cancelación sin `taskkill`. |
+| `engines/worker/probe.py` | DirectML solo con `PAR2RVC_PROBE_DIRECTML=1`. |
+| `tools/uploader/` | Crate Rust separado para subir assets de release (`par2-upload-asset.exe`). |
+| `scripts/publish_release.ps1` | Compila/usar `tools/uploader`; publica ZIP + SHA256SUMS. |
+| `scripts/build_portable.ps1` | Default `1.0.0-beta.2`; LEEME con activación/admin y crédito. |
+| `tests/e2e/ui-smoke.mjs` | E2E 20 pasos con admin/activación, sin GitHub. |
+| `tests/e2e/portable-check.mjs` | Verificación portable; activa seguridad temporal propia. |
+| `AUDITORIA_INICIAL.md`, `PROJECT_STATUS.md`, `TEST_REPORT.md`, `CHANGELOG.md`, `README.md`, `CONTEXT.md` | Documentación viva. |
+| `docs/` | ARQUITECTURA, INSTALACION, USO, PRUEBAS, SOLUCION_PROBLEMAS, MICROFONO_VIRTUAL, capturas 01–14 (sin 09-github). `GITHUB_SYNC.md` eliminado. |
+
+## F. Tecnologías y dependencias
+
+- Rust: `tauri 2` (`protocol-asset`), plugins dialog/opener, serde, tokio, rusqlite 0.32
+  (bundled), uuid, chrono, anyhow, thiserror, parking_lot, sha2, hex, base64, cpal, rubato,
+  hound, **argon2 0.5 + rand_core 0.6 (getrandom)**, zip, walkdir, dirs, sysinfo 0.33,
+  once_cell, regex, rtrb. **Retirados del binario:** reqwest, sha1, keyring, urlencoding.
+- Frontend: React 19, TypeScript 5.9, Vite 8, lucide-react; `node --test` para utilidades.
+- Motor: Python 3.12 standalone, PyTorch 2.4.1+cpu, torchvision/audio, transformers 4.49,
+  FAISS CPU, librosa, AstraF0, HuBERT, Piper 1.9.2, ffmpeg/ffprobe en `engines/runtime`.
+- Publicación: `tools/uploader` (reqwest, rustls, tokio, serde_json) — fuera de la app.
+- Versiones: Cargo `1.0.0-beta.2`; package.json/lock `1.0.0-beta.2`; tauri.conf `1.0.0-beta.2`.
+
+## G. Instalación, compilación y pruebas
+
+```powershell
+npm install
+powershell -ExecutionPolicy Bypass -File scripts\setup_engine.ps1
+npm run build
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+cargo build --release --features custom-protocol --manifest-path src-tauri\Cargo.toml
+cargo test --release --lib --features custom-protocol --manifest-path src-tauri\Cargo.toml
+cargo fmt --manifest-path src-tauri\Cargo.toml -- --check
+npm test
+engines\runtime\python\python.exe -m unittest discover -s engines\worker\tests -v
+powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0.0-beta.2
+powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.0.0-beta.2 -NotesFile release\RELEASE_NOTES.md -Prerelease
+```
+
+E2E requiere app abierta con `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`
+y aislamiento: `bootstrap.json` **sin BOM** apuntando a almacén temporal + `PAR2RVC_SECURITY_DIR`
+temporal vacío; la prueba genera credenciales aleatorias efímeras. Tras las pruebas, eliminar
+`bootstrap.json` para restaurar el almacén real. Scripts de prueba de integración en
+`test-output/` (gitignored): `train-progress-test.mjs`, `admin-persist-test.mjs`.
+
+## H. Funcionalidades (implementación y pruebas)
+
+- **Biblioteca/datasets/conversión/TTS/tiempo real:** sin cambios de arquitectura; procesos
+  migrados a timeouts y registro; verificado por E2E (ver TEST_REPORT).
+- **Entrenamiento:** ver D; verificado por prueba real corta (2 clips + mute, 3 épocas, batch 4,
+  cancelación en época 2 y reanudación) — resultados en TEST_REPORT §5.
+- **Administración/activación:** unitarias Rust + E2E UI (alta, activación 15 días, cambio de
+  contraseña, logout, contraseña antigua rechazada, nueva aceptada; vencimiento real, gate,
+  bloqueo backend, desactivación, renovación, datos intactos) + prueba de reinicio/persistencia
+  y bloqueo por 5 intentos (TEST_REPORT §6).
+- **Procesos:** unitarias `process.rs` (captura y timeout); E2E tiempo real/entrenamiento; sin
+  huérfanos comprobado en pruebas.
+
+## I. Decisiones técnicas
+
+- Conservar RVC/workers/SQLite/UI; auto = CUDA si no CPU; DirectML experimental solo modo GPU y
+  sonda manual.
+- Gestor central de procesos con `sysinfo`; sin `taskkill` ni `cmd /c`; PowerShell solo SAPI.
+- Entrenamiento con eventos estructurados reales; sin temporizadores; tope 99 % activo; fases
+  persistentes; cancelación con Job Objects + respaldo Rust acotado.
+- Worker Python: `PeekNamedPipe` para stdin (no bloqueo del GIL con PyTorch).
+- Seguridad: Argon2id + DPAPI, sesiones memoria, bloqueo persistido, admin corrupto no
+  re-inicializable; activación offline con revisión/ancla/rollback/corrupción; limitación
+  documentada.
+- Sin GitHub en la app; uploader en crate separado; tablas históricas intactas sin uso.
+- Identidad: «Desarrollado por: andrespar2»; defaults neutrales; admin inicial
+  `andrespar2_admin` (contraseña solo introducida localmente en el equipo).
+- Español en UI/mensajes/docs; commits en español; release solo tras verificar.
+
+## J. Estado actual
+
+| Componente | Estado |
+|---|---|
+| Backend Rust (procesos, seguridad, admin, training, tts, realtime…) | Implementado, compilado; unitarias **12/12** |
+| Frontend (gate, admin, fases, sin GitHub) | Implementado; build OK; **E2E 20/20** sobre binario definitivo |
+| Workers/RVC (progreso, cancelación, deadlock stdin) | Implementado y verificado en real: 3 épocas, checkpoint, cancelación (49,5 % conservado), reanudación, modelo v2 validado; cancelación rápida con 0 Python en 1,2 s |
+| Persistencia admin/activación tras reinicio + lockout | **Verificado en real**: activo 15 días tras reiniciar, login persistente, bloqueo 5 intentos/299 s |
+| Admin real del equipo | **Inicializado localmente** con `andrespar2_admin` mediante formulario; activo 365 días; `admin.dat`/`activation.dat`/`anchor.dat` fuera del repo y cifrados |
+| Documentación beta.2 | Actualizada (`TEST_REPORT.md` con resultados reales) |
+| Paquete portable | **5/5 verificado** (versión previa del ZIP); se regenera con binario final + docs finales antes de publicar |
+| Release `v1.0.0-beta.2` | Pendiente de publicar y verificar (tag + prerelease + assets) |
+| CUDA / DirectML físico / VB-CABLE | **NO VERIFICADO** |
+
+## K. Pruebas (resumen; detalle en TEST_REPORT.md)
+
+- Rust **12/12**; frontend **6/6**; Python **7/7**; `npm run build` y build release **OK**.
+- E2E UI real **20/20** (0 fallidos, 0 errores de consola) sobre el binario definitivo.
+- Entrenamiento real: 3 épocas, 2 batches/época; cancelación en época 2 en 4,2 s sin huérfanos;
+  reanudación desde checkpoint de época 1; modelo v2 40 kHz + índice validados por
+  `inspect_model`; pérdidas reales; fases 8/8 `done`; 1,0 solo al completar.
+- Re-verificación real de cancelación: progreso 49,5 % → 49,5 % (sin retroceso); con el cierre
+  proactivo del worker, 0 procesos Python remanentes a los 1,23 s.
+- Persistencia admin/activación tras reinicio + bloqueo por 5 intentos: **OK**.
+- Portable extraído: **5/5** (motor, interfaz sin GitHub, Piper, conversión RVC).
+- Limitaciones: CUDA, DirectML físico y VB-CABLE **NO VERIFICADOS**. La protección offline no
+  es inviolable.
+
+## L. Seguridad y datos sensibles
+
+- Credenciales reales solo en `%LOCALAPPDATA%\Par2RVC\security` (hash Argon2id + DPAPI); nunca en
+  repo/docs/logs/artefactos. `git grep` y escaneo selectivo sin contraseña.
+- Pruebas usan credenciales aleatorias efímeras y `PAR2RVC_SECURITY_DIR` temporal; no se
+  escriben en disco ni en resultados.
+- `admin.dat` dañado no permite re-setup; `activation.dat`/`anchor.dat` dañados → `corrupt`,
+  reparación solo con sesión admin y revisión nueva.
+- `PAR2RVC_SECURITY_DIR` es solo para pruebas; en producción ruta por defecto.
+
+## M. Integraciones externas
+
+- GitHub solo repositorio/releases; app sin red (no reqwest/tokens/workers GitHub).
+- Sin APIs de licencias; activación 100 % offline.
+- Windows SAPI (voces locales), DPAPI/Win32, ffmpeg/ffprobe, Piper ONNX local.
+- Tiempo real: TCP 127.0.0.1 con puerto efímero; worker local.
+
+## N. Control de versiones
+
+- Repo `https://github.com/andrespar2/Par2-RVC.git`, rama principal `main`. Rama actual
+  `fix/auditoria-beta2` desde `main` (`3e644c8`).
+- Tags previos intactos: `v1.0.0` → `88e4406` → `f0219da` (release `v1.0.0` id `500337489`,
+  activo `Par2-RVC-Portable-1.0.0.zip` SHA-256 `c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099`);
+  `v1.0.0-beta.1` → `46eaf58` → `f0219da`.
+- Reglas: commits en español, sin secretos, sin subir modelos/datasets/runtime; no force-push.
+
+## O. Problemas conocidos y tareas pendientes
+
+- Completar/verificar prueba real de entrenamiento (en ejecución al escribir esta versión).
+- Ejecutar prueba de persistencia admin tras reinicio y lockout (`test-output/admin-persist-test.mjs`).
+- Recompilar binario final tras últimos cambios (safeguard `admin.dat`, fmt) y repetir pruebas.
+- Construir ZIP portable beta.2, probarlo extraído y publicar prerelease + verificar API/digest.
+- Inicializar administrador real en el equipo del propietario mediante formulario local seguro.
+- Limitaciones NO VERIFICADAS: CUDA, DirectML físico, VB-CABLE.
+
+## P. Punto exacto de continuación
+
+1. **Última modificación:** verificación completa en real (entrenamiento 3 épocas, persistencia
+   admin, cancelación con cierre proactivo, E2E final 20/20, portable 5/5), inicialización real
+   del administrador en este equipo y actualización de documentación.
+2. **Objetivo:** publicar `v1.0.0-beta.2` sin tocar `v1.0.0` y registrar la verificación final.
+3. **Archivos tocados:** commits de código en la rama `fix/auditoria-beta2` (workers, backend,
+   frontend, tests) y documentación pendiente de commit final.
+4. **Conseguido:** Rust 12/12; frontend 6/6; Python 7/7; E2E 20/20 sobre binario final;
+   entrenamiento real completado/cancelado/reanudado; progreso 49,5 % conservado al cancelar;
+   cancelación con 0 Python en 1,23 s; persistencia y lockout OK; portable 5/5; admin real
+   inicializado (365 días) con archivos cifrados y sin secretos en el repo.
+5. **Pendiente:** commit de documentación, reconstruir ZIP portable con binario+docs finales,
+   merge a `main`, push, tag anotado `v1.0.0-beta.2`, `publish_release.ps1 -Version 1.0.0-beta.2
+   -NotesFile release\RELEASE_NOTES.md -Prerelease`, verificar API/digest y actualizar
+   TEST_REPORT/PROJECT_STATUS/CONTEXT con ID/URL/hash finales y commit de cierre.
+6. **Errores abiertos conocidos:** solo hardware no disponible (CUDA/DirectML físico/VB-CABLE)
+   y la limitación inherente de la protección offline.
+7. **Pruebas realizadas:** todas las de TEST_REPORT §§2–7 sobre el binario final (ver §5.1 para
+   la re-verificación de cancelación).
+8. **Pruebas faltantes:** verificación posterior del release publicado (API GitHub, estado de
+   assets, digest SHA-256, descarga HEAD).
+9. **Qué hacer a continuación:**
+   - `git add` docs/README/CHANGELOG/PROJECT_STATUS/TEST_REPORT/CONTEXT/CONTRIBUTING/AUDITORIA y
+     capturas; commit `docs: actualizar documentacion y resultados de pruebas beta 2`.
+   - Reconstruir `scripts\build_portable.ps1 -Version 1.0.0-beta.2 -SkipBuild -CompressionLevel 1`.
+   - Verificar SHA256SUMS; `git checkout main`; `git merge --no-ff fix/auditoria-beta2`; push main.
+   - Crear tag anotado `v1.0.0-beta.2` (el script lo crea si no existe) y publicar con
+     `scripts\publish_release.ps1 -Version 1.0.0-beta.2 -NotesFile release\RELEASE_NOTES.md -Prerelease`.
+   - Verificar API de GitHub (prerelease, assets uploaded, digest) y actualizar
+     TEST_REPORT §8, PROJECT_STATUS y CONTEXT (sección Q/P) con los datos finales; commit y push.
+10. **Archivos a revisar primero:** `TEST_REPORT.md`, `scripts/publish_release.ps1`,
+    `release\RELEASE_NOTES.md`, `test-output/portable-results.json`,
+    `test-output/cancel-progress-retest.json`, `test-output/cancel-fast-results.json`.
+11. **Decisiones a respetar:** sección I; no tocar `v1.0.0`; no credenciales en repo; no publicar
+    sin verificar; no usar `taskkill`/PowerShell innecesario; conservar job object + cierre
+    proactivo al cancelar; no romper la corrección de stdin con `PeekNamedPipe`.
+
+## Q. Historial de actualizaciones
+
+### 2026-12-28 — Integración beta.2 (rama `fix/auditoria-beta2`, sin commits finales aún)
+
+- **Resumen:** auditoría (`AUDITORIA_INICIAL.md`), tag `v1.0.0-beta.1`; nuevo `process.rs`,
+  `security.rs`, `commands/admin.rs`; retirada total de GitHub (backend/frontend/dependencias y
+  worker); migración SQLite v5 (`phases_json`); instrumentación `PAR2_PROGRESS` en
+  `train/train.py`; worker con Job Objects, `PeekNamedPipe`, fases y cancelación fiable;
+  probe DirectML diferido; `process::manager()` en todos los módulos con timeouts; TTS con
+  caché SAPI y timeouts; frontend con gate de activación, panel admin discreto, créditos
+  andrespar2, TrainingPage con fases y sin GitHub; uploader Rust separado y scripts de
+  publicación/portable actualizados; docs reescritas (README, ARQUITECTURA, USO, INSTALACION,
+  PRUEBAS, SOLUCION_PROBLEMAS, PROJECT_STATUS, CHANGELOG, TEST_REPORT, CONTEXT; eliminado
+  GITHUB_SYNC.md); E2E actualizado (20 pasos).
+- **Archivos afectados:** ver `git status`; principales: `src-tauri/src/{process,security,lib,
+  state,training,realtime,tts,convert,audio,engine,db,rows,models}.rs`, `commands/*`,
+  `src/App.tsx`, `src/state/AppContext.tsx`, `src/components/{ActivationGate,AdminPanel}.tsx`,
+  `src/activation.ts`, `src/{api,types,utils}.ts`, `src/pages/*`, `engines/rvc/train/train.py`,
+  `engines/worker/{training_worker,probe}.py`, `tools/uploader/*`, `scripts/*`,
+  `tests/e2e/*`, `tests/frontend/*`, documentación.
+- **Problemas solucionados:** C-01, C-02 (respaldo verificado en prueba real), C-03, C-04,
+  I-01…I-08, deadlock de stdin/PyTorch al arrancar entrenamiento, re-init de admin dañado.
+- **Problemas pendientes:** ver sección O.
+- **Pruebas realizadas:** Rust 11/11, frontend 6/6, Python 7/7, build release OK, E2E 20/20;
+  entrenamiento real/persistencia/portable en curso al redactar.
+
+### 2026-12-28 — Cierre de verificación beta.2 (rama `fix/auditoria-beta2`)
+
+- **Resumen:** verificación real completa y correcciones finales:
+  - Entrenamiento real de 3 épocas (2 clips + mute, batch 4, CPU): 3/3 épocas, checkpoints
+    G/D + pesos e1/e2/e3/final, cancelación en época 2 en 4 192 ms sin huérfanos, reanudación
+    desde checkpoint de época 1, modelo v2 40 kHz + índice válidos (`inspect_model`), 8/8 fases
+    `done`, pérdidas reales; evidencia verificada desde SQLite/log/checkpoint (el monitor Node
+    se interrumpió por reinicio del servidor tras entrar en época 3).
+  - Corrección del retroceso de porcentaje al cancelar (`stage_progress_for` conserva último
+    progreso; fases canceladas conservan avance) + test unitario `progress_keeps_value_on_error_or_cancel_and_caps_running`.
+  - Re-verificación real: 49,5 % → 49,5 % al cancelar; se detectó que el worker tardaba ~11 s
+    en terminar; se añadió cierre proactivo del árbol (`kill_tree(worker_pid)` 400 ms después
+    del evento `stage cancelled`). Prueba rápida con binario final: `cancelled` en 228 ms y
+    0 procesos Python a los 1 229 ms.
+  - Persistencia admin/activación tras reinicio y bloqueo 5 intentos: OK (`admin-persist-results.json`).
+  - E2E final sobre binario definitivo: 20/20, 0 errores de consola.
+  - Portable extraído: 5/5 (`portable-results.json`).
+  - Inicialización real del administrador en el equipo del propietario mediante formulario
+    (entrada local segura), activación 365 días; archivos `admin.dat`/`activation.dat`/`anchor.dat`
+    en `%LOCALAPPDATA%\Par2RVC\security`; comprobado que no contienen usuario ni contraseña en
+    claro; datos reales del usuario (Pardo) intactos.
+  - Rust 12/12; frontend 6/6; Python 7/7; build release final OK.
+- **Archivos afectados:** `src-tauri/src/security.rs`, `src-tauri/src/training.rs`,
+  `src/components/AdminPanel.tsx`, `CONTEXT.md`, `TEST_REPORT.md`, `PROJECT_STATUS.md`,
+  `CHANGELOG.md`, `docs/PRUEBAS.md`, `docs/capturas/*` (capturas E2E final),
+  `.gitignore` (target de `tools/uploader`), `release/RELEASE_NOTES.md` (no versionado).
+- **Problemas solucionados:** retroceso de progreso al cancelar, cierre lento del worker tras
+  cancelar (proactivo), protección ante `admin.dat` dañado, deadlock de stdin en Windows.
+- **Problemas pendientes:** publicación y verificación del release `v1.0.0-beta.2`.
+- **Pruebas realizadas:** ver TEST_REPORT §§2–7; todas OK en el binario final.

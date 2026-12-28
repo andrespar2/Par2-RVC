@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import {
   AlertTriangle,
   Cpu,
@@ -24,7 +25,8 @@ import type { PageId } from "./types";
 import { cn, formatBytes } from "./utils";
 import { probeSummary } from "./engineStatus";
 import { ToastIcon } from "./components/ui";
-import { GitHubIcon } from "./components/GitHubIcon";
+import { ActivationGate } from "./components/ActivationGate";
+import { AdminPanel } from "./components/AdminPanel";
 import { HomePage } from "./pages/HomePage";
 import { TrainingPage } from "./pages/TrainingPage";
 import { LibraryPage } from "./pages/LibraryPage";
@@ -33,7 +35,6 @@ import { ConvertPage } from "./pages/ConvertPage";
 import { TtsPage } from "./pages/TtsPage";
 import { RecordingsPage } from "./pages/RecordingsPage";
 import { HistoryPage } from "./pages/HistoryPage";
-import { SyncPage } from "./pages/SyncPage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 const PAGE_TITLES: Record<PageId, string> = {
@@ -45,7 +46,6 @@ const PAGE_TITLES: Record<PageId, string> = {
   tts: "Texto a voz",
   recordings: "Grabaciones",
   history: "Historial de actividades",
-  sync: "Sincronización con GitHub",
   settings: "Configuración",
 };
 
@@ -71,7 +71,6 @@ const NAV_GROUPS: Array<{ label: string; items: Array<{ id: PageId; label: strin
   {
     label: "Sistema",
     items: [
-      { id: "sync", label: "GitHub", icon: <GitHubIcon size={17} /> },
       { id: "settings", label: "Configuración", icon: <Settings size={17} /> },
     ],
   },
@@ -118,9 +117,23 @@ function BootScreen({ error, onRetry }: { error?: string | null; onRetry?: () =>
 }
 
 function Shell() {
-  const { page, navigate, settings, system, engineProbe, characters, toasts, dismissToast, booting, bootError, refreshProbe } = useApp();
+  const { page, navigate, settings, system, engineProbe, characters, booting, bootError, refreshProbe, openAdmin } = useApp();
+  const versionClicks = useRef<{ count: number; last: number }>({ count: 0, last: 0 });
   if (booting) return <BootScreen />;
   if (bootError) return <BootScreen error={bootError} onRetry={() => window.location.reload()} />;
+
+  const onVersionClick = () => {
+    const now = Date.now();
+    const state = versionClicks.current;
+    if (now - state.last > 1500) state.count = 0;
+    state.count += 1;
+    state.last = now;
+    // Acceso discreto al panel de administración: triple clic en la versión.
+    if (state.count >= 3) {
+      state.count = 0;
+      openAdmin();
+    }
+  };
 
   const summary = probeSummary(engineProbe);
   const counts = system?.counts;
@@ -164,10 +177,11 @@ function Shell() {
               <span className="engine-mini-sub" style={{ display: "block" }}>{summary.sub}</span>
             </span>
           </button>
-          <div className="version-line">
-            <span>v{system?.appVersion ?? "1.0.0"}</span>
+          <div className="version-line" onClick={onVersionClick} style={{ cursor: "default", userSelect: "none" }}>
+            <span>v{system?.appVersion ?? "1.0.0-beta.2"}</span>
             <span>Windows x64 · local</span>
           </div>
+          <div className="version-credit">Desarrollado por: andrespar2</div>
         </div>
       </aside>
 
@@ -196,11 +210,9 @@ function Shell() {
           {page === "tts" && <TtsPage />}
           {page === "recordings" && <RecordingsPage />}
           {page === "history" && <HistoryPage />}
-          {page === "sync" && <SyncPage />}
           {page === "settings" && <SettingsPage />}
         </div>
       </main>
-      <Toasts toasts={toasts} dismiss={dismissToast} />
       {settings?.engineMode === "cpu" && (
         <span className="hidden" aria-hidden="true"><Info size={12} /><CheckCircle2 size={12} /></span>
       )}
@@ -208,10 +220,37 @@ function Shell() {
   );
 }
 
+function AppContent() {
+  const { booting, bootError, activation, toasts, dismissToast, adminOpen, openAdmin } = useApp();
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.altKey && e.shiftKey && (e.code === "KeyA" || e.key.toLowerCase() === "a")) {
+        e.preventDefault();
+        openAdmin();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openAdmin]);
+
+  if (booting) return <BootScreen />;
+  if (bootError) return <BootScreen error={bootError} onRetry={() => window.location.reload()} />;
+
+  const usable = activation?.usable === true;
+  return (
+    <>
+      {usable ? <Shell /> : <ActivationGate />}
+      {adminOpen && <AdminPanel />}
+      <Toasts toasts={toasts} dismiss={dismissToast} />
+    </>
+  );
+}
+
 export default function App() {
   return (
     <AppProvider>
-      <Shell />
+      <AppContent />
     </AppProvider>
   );
 }

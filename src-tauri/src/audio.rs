@@ -1,11 +1,13 @@
 use crate::engine::{require_ffmpeg, require_ffprobe, EnginePaths};
 use crate::error::{AppError, AppResult};
+use crate::process;
 use crate::storage::{atomic_write, clean_path};
 use cpal::traits::{DeviceTrait, HostTrait};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -161,22 +163,33 @@ pub struct AudioInfo {
 
 pub fn probe_audio(engine: &EnginePaths, path: &Path) -> AppResult<AudioInfo> {
     let ffprobe = require_ffprobe(engine)?;
-    let out = Command::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-            "-select_streams",
-            "a:0",
-        ])
-        .arg(path)
-        .stdin(Stdio::null())
-        .output()
+    let mut cmd = Command::new(ffprobe);
+    cmd.args([
+        "-v",
+        "error",
+        "-print_format",
+        "json",
+        "-show_format",
+        "-show_streams",
+        "-select_streams",
+        "a:0",
+    ])
+    .arg(path);
+    let out = process::manager()
+        .run_command(
+            "ffprobe",
+            "Analizar archivo de audio",
+            &mut cmd,
+            None,
+            Duration::from_secs(30),
+        )
         .map_err(|e| AppError::Message(format!("No se pudo ejecutar ffprobe: {e}")))?;
-    if !out.status.success() {
+    if out.timed_out {
+        return Err(AppError::Message(
+            "ffprobe supero el tiempo maximo de espera (30 s).".into(),
+        ));
+    }
+    if !out.success {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(AppError::Message(format!(
             "Archivo de audio no valido o sin pista de audio: {}",
@@ -236,23 +249,32 @@ pub fn compute_waveform(engine: &EnginePaths, path: &Path, buckets: usize) -> Ap
     let info = probe_audio(engine, path)?;
     let buckets = buckets.clamp(64, 4000);
     let target_sr: u32 = 8000;
-    let out = Command::new(ffmpeg)
-        .args(["-v", "error", "-i"])
-        .arg(path)
-        .args([
-            "-vn",
-            "-ac",
-            "1",
-            "-ar",
-            &target_sr.to_string(),
-            "-f",
-            "f32le",
-            "-",
-        ])
-        .stdin(Stdio::null())
-        .output()
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(["-v", "error", "-i"]).arg(path).args([
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        &target_sr.to_string(),
+        "-f",
+        "f32le",
+        "-",
+    ]);
+    let out = process::manager()
+        .run_command(
+            "ffmpeg-waveform",
+            "Calcular forma de onda",
+            &mut cmd,
+            None,
+            Duration::from_secs(120),
+        )
         .map_err(|e| AppError::Message(format!("No se pudo ejecutar ffmpeg: {e}")))?;
-    if !out.status.success() {
+    if out.timed_out {
+        return Err(AppError::Message(
+            "ffmpeg supero el tiempo maximo al calcular la forma de onda.".into(),
+        ));
+    }
+    if !out.success {
         return Err(AppError::Message(format!(
             "No se pudo decodificar el audio para la onda: {}",
             String::from_utf8_lossy(&out.stderr)
@@ -314,14 +336,23 @@ pub struct FfmpegResult {
 }
 
 pub fn run_ffmpeg(ffmpeg: &Path, args: &[String]) -> AppResult<FfmpegResult> {
-    let out = Command::new(ffmpeg)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
+    let mut cmd = Command::new(ffmpeg);
+    cmd.args(args);
+    let out = process::manager()
+        .run_command(
+            "ffmpeg",
+            "Procesar audio",
+            &mut cmd,
+            None,
+            Duration::from_secs(600),
+        )
         .map_err(|e| AppError::Message(format!("No se pudo ejecutar ffmpeg: {e}")))?;
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let mut stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    if out.timed_out {
+        stderr.push_str("\nffmpeg supero el tiempo maximo de espera (600 s).");
+    }
     Ok(FfmpegResult {
-        success: out.status.success(),
+        success: out.success,
         stderr_tail: stderr
             .lines()
             .rev()

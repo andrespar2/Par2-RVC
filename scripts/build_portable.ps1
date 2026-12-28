@@ -1,7 +1,7 @@
 # Construye el paquete portable de Par2 RVC para Windows x64.
-# Uso: powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 [-Version 1.0.0] [-SkipBuild] [-SkipZip] [-CompressionLevel 1]
+# Uso: powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 [-Version 1.0.0-beta.2] [-SkipBuild] [-SkipZip] [-CompressionLevel 1]
 param(
-    [string]$Version = "1.0.0",
+    [string]$Version = "1.0.0-beta.2",
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
     [switch]$SkipBuild,
     [switch]$SkipZip,
@@ -122,7 +122,14 @@ Par2 RVC $Version - Paquete portable para Windows 10/11 x64
    "CABLE Input" como salida en Tiempo real y "CABLE Output" como microfono en la app.
 7. Requiere WebView2 Runtime (incluido en Windows 10/11 actualizado).
 8. Uso responsable: confirma que tienes derechos sobre las voces y marca los audios IA.
-   Documentacion completa en README.md y la carpeta docs\.
+9. Activacion local offline: en un equipo nuevo la app pide activacion. El propietario abre
+   el panel de administracion con Ctrl+Alt+Shift+A (o triple clic en la version / Acerca de),
+   inicializa el administrador local con sus credenciales y activa los dias deseados.
+   Las credenciales no se incluyen en este paquete; se guardan solo en el equipo (Argon2id
+   + DPAPI de Windows). Los datos del usuario no se borran al vencer o desactivar.
+10. La aplicacion no incluye sincronizacion ni conexion con GitHub: todo funciona en local.
+    Documentacion completa en README.md y la carpeta docs\.
+    Desarrollado por: andrespar2.
 "@ | Set-Content (Join-Path $stage "LEEME.txt") -Encoding UTF8
 
 $pyStage = Join-Path $pyDst "python.exe"

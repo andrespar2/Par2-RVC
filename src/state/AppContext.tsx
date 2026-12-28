@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../api";
-import type { AudioDevice, Character, EngineProbe, PageId, Settings, SystemStatus } from "../types";
+import type { ActivationStatus, AudioDevice, Character, EngineProbe, PageId, Settings, SystemStatus } from "../types";
 
 export type ToastType = "success" | "error" | "warning" | "info";
 
@@ -21,6 +21,11 @@ interface AppContextValue {
   navigate: (page: PageId) => void;
   bootError: string | null;
   booting: boolean;
+  activation: ActivationStatus | null;
+  refreshActivation: () => Promise<ActivationStatus | null>;
+  adminOpen: boolean;
+  openAdmin: () => void;
+  closeAdmin: () => void;
   saveSettingsFull: (next: Settings) => Promise<Settings | null>;
   patchSettings: (patch: Partial<Settings>) => Promise<Settings | null>;
   reloadSettings: () => Promise<void>;
@@ -43,10 +48,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [page, setPage] = useState<PageId>("home");
   const [bootError, setBootError] = useState<string | null>(null);
   const [booting, setBooting] = useState(true);
+  const [activation, setActivation] = useState<ActivationStatus | null>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const settingsRef = useRef<Settings | null>(null);
   const toastId = useRef(1);
   const systemBusy = useRef(false);
+  const activationBusy = useRef(false);
+
+  const openAdmin = useCallback(() => setAdminOpen(true), []);
+  const closeAdmin = useCallback(() => setAdminOpen(false), []);
+
+  const refreshActivation = useCallback(async (): Promise<ActivationStatus | null> => {
+    if (activationBusy.current) return null;
+    activationBusy.current = true;
+    try {
+      const st = await api.getActivationStatus();
+      setActivation(st);
+      return st;
+    } catch {
+      return null;
+    } finally {
+      activationBusy.current = false;
+    }
+  }, []);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -139,11 +164,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let alive = true;
     (async () => {
       try {
-        const [s, st, chars, devs] = await Promise.all([
+        const [s, st, chars, devs, act] = await Promise.all([
           api.getSettings(),
           api.getSystemStatus().catch((e) => { throw e; }),
           api.listCharacters().catch(() => [] as Character[]),
           api.listAudioDevices().catch(() => [] as AudioDevice[]),
+          api.getActivationStatus(),
         ]);
         if (!alive) return;
         settingsRef.current = s;
@@ -151,6 +177,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSystem(st);
         setCharacters(chars);
         setDevices(devs);
+        setActivation(act);
       } catch (e) {
         if (!alive) return;
         setBootError(api.errorMessage(e));
@@ -159,6 +186,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     })();
     const timer = window.setInterval(() => void refreshSystem(true), 5000);
+    const activationTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshActivation();
+    }, 8000);
     let unlistenProbe: (() => void) | null = null;
     let unlistenTraining: (() => void) | null = null;
     void api.listenEvent<unknown>("engine://probe", () => {
@@ -174,6 +204,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => {
       alive = false;
       window.clearInterval(timer);
+      window.clearInterval(activationTimer);
       if (unlistenProbe) unlistenProbe();
       if (unlistenTraining) unlistenTraining();
     };
@@ -192,6 +223,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     navigate,
     bootError,
     booting,
+    activation,
+    refreshActivation,
+    adminOpen,
+    openAdmin,
+    closeAdmin,
     saveSettingsFull,
     patchSettings,
     reloadSettings,
@@ -202,7 +238,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toasts,
     toast,
     dismissToast,
-  }), [settings, system, engineProbe, characters, devices, page, navigate, bootError, booting, saveSettingsFull, patchSettings, reloadSettings, refreshSystem, refreshProbe, reloadCharacters, reloadDevices, toasts, toast, dismissToast]);
+  }), [settings, system, engineProbe, characters, devices, page, navigate, bootError, booting, activation, refreshActivation, adminOpen, openAdmin, closeAdmin, saveSettingsFull, patchSettings, reloadSettings, refreshSystem, refreshProbe, reloadCharacters, reloadDevices, toasts, toast, dismissToast]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

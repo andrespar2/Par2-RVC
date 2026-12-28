@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Cpu,
   FileAudio,
-  FolderKanban,
   GraduationCap,
   HardDrive,
   Info,
@@ -72,7 +71,7 @@ export function HomePage() {
             Tu estudio de voz con <span className="grad">RVC e IA</span>, en local
           </h1>
           <p className="hero-text">
-            Importa grabaciones, entrena modelos RVC reales, convierte tu micrófono en tiempo real, transforma archivos y genera voz desde texto con TTS local. Todo se guarda automáticamente en tu equipo y puedes sincronizarlo con GitHub de forma secuencial.
+            Importa grabaciones, entrena modelos RVC reales, convierte tu micrófono en tiempo real, transforma archivos y genera voz desde texto con TTS local. Todo se guarda automáticamente en tu equipo y funciona sin conexión.
           </p>
           <div className="hero-actions">
             <button className="btn btn-primary" onClick={() => navigate("realtime")}>
@@ -320,13 +319,12 @@ export function HomePage() {
               <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Confirma que tienes derechos y consentimiento sobre las voces que importas y entrenas.</span></div>
               <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Los audios generados o modificados se marcan como <b>IA</b> en la interfaz y en sus metadatos.</span></div>
               <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>No uses la aplicación para suplantar identidad, engañar o cometer fraude.</span></div>
-              <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Nada se transmite a Internet salvo que actives la sincronización con GitHub.</span></div>
+              <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Nada se transmite a Internet: todo el procesamiento y los datos permanecen en este equipo.</span></div>
             </div>
             <div className="divider" />
             <div className="row wrap gap-8">
               <button className="btn btn-sm" onClick={() => navigate("library")}><Library size={14} /> Biblioteca</button>
               <button className="btn btn-sm" onClick={() => navigate("recordings")}><Mic size={14} /> Grabaciones</button>
-              <button className="btn btn-sm" onClick={() => navigate("sync")}><FolderKanban size={14} /> GitHub</button>
             </div>
             <div className="mt-12 small faint break">
               Almacenamiento: <span className="mono">{system?.storageRoot ?? "—"}</span>

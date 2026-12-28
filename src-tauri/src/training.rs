@@ -1,5 +1,6 @@
 use crate::engine::{inspect_model, probe_engine};
 use crate::error::{AppError, AppResult};
+use crate::process;
 use crate::rows::{get_character, get_dataset, get_model, get_training_job, list_training_jobs};
 use crate::state::AppState;
 use crate::storage::{
@@ -13,9 +14,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const MAX_EPOCHS: u32 = 1200;
 
@@ -24,7 +25,8 @@ pub struct ActiveTraining {
     pub stdin: ChildStdin,
     pub cancel_sent: bool,
     pub pid: u32,
-    pub cancel_requested_at: Option<std::time::Instant>,
+    pub process_id: String,
+    pub cancel_requested_at: Option<Instant>,
 }
 
 pub struct TrainingManager {
@@ -84,17 +86,145 @@ fn default_workers() -> u32 {
     1
 }
 
+/// Peso de cada etapa en el progreso general. La suma maxima durante la ejecucion es 0.99:
+/// el 100 % solo se alcanza cuando el modelo se ha exportado y verificado (status completed).
 fn stage_bounds(stage: &str) -> (f64, f64) {
     match stage {
         "preprocess" => (0.00, 0.05),
-        "pitch" => (0.05, 0.12),
-        "hubert" => (0.17, 0.17),
+        "pitch" => (0.05, 0.11),
+        "hubert" => (0.16, 0.18),
         "prepare" => (0.34, 0.02),
-        "train" => (0.36, 0.55),
-        "index" => (0.91, 0.07),
-        "verify" => (0.98, 0.02),
+        "train" => (0.36, 0.54),
+        "export" => (0.90, 0.02),
+        "index" => (0.92, 0.05),
+        "verify" => (0.97, 0.02),
         _ => (0.0, 0.0),
     }
+}
+
+const RUNNING_PROGRESS_CAP: f64 = 0.99;
+
+fn clamp_running(value: f64) -> f64 {
+    value.clamp(0.0, RUNNING_PROGRESS_CAP)
+}
+
+/// Progreso general a partir de un evento `stage`.
+/// En error/cancelado devuelve `None` para conservar el ultimo progreso real y no retroceder.
+fn stage_progress_for(status: &str, base: f64, weight: f64, fraction: f64) -> Option<f64> {
+    match status {
+        "error" | "cancelled" => None,
+        "done" => Some(clamp_running(base + weight)),
+        _ => Some(clamp_running(base + weight * fraction)),
+    }
+}
+
+fn phase_progress_before(phases: &Value, id: &str) -> Option<f64> {
+    phases
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(id))
+        })
+        .and_then(|p| p.get("progress").and_then(|v| v.as_f64()))
+}
+
+pub const PHASE_IDS: [&str; 8] = [
+    "preprocess",
+    "pitch",
+    "hubert",
+    "prepare",
+    "train",
+    "export",
+    "index",
+    "verify",
+];
+
+fn phase_label(id: &str) -> &'static str {
+    match id {
+        "preprocess" => "Preparación del dataset (audio)",
+        "pitch" => "Extracción de pitch (AstraF0)",
+        "hubert" => "Extracción de características (HuBERT)",
+        "prepare" => "Lista de entrenamiento y configuración",
+        "train" => "Entrenamiento",
+        "export" => "Generación del modelo de inferencia",
+        "index" => "Índice FAISS",
+        "verify" => "Verificación de artefactos",
+        _ => "Motor",
+    }
+}
+
+fn fresh_phases() -> Value {
+    Value::Array(
+        PHASE_IDS
+            .iter()
+            .map(|id| {
+                json!({
+                    "id": id,
+                    "label": phase_label(id),
+                    "status": "pending",
+                    "progress": 0.0,
+                    "detail": "",
+                })
+            })
+            .collect(),
+    )
+}
+
+fn set_phase(phases: &mut Value, id: &str, status: &str, progress: f64, detail: &str) {
+    let progress = progress.clamp(0.0, 1.0);
+    if let Some(list) = phases.as_array_mut() {
+        if let Some(item) = list
+            .iter_mut()
+            .find(|p| p.get("id").and_then(|v| v.as_str()) == Some(id))
+        {
+            item["status"] = json!(status);
+            item["progress"] = json!(progress);
+            if !detail.is_empty() {
+                item["detail"] = json!(detail);
+            }
+            return;
+        }
+        list.push(json!({
+            "id": id,
+            "label": phase_label(id),
+            "status": status,
+            "progress": progress,
+            "detail": detail,
+        }));
+    }
+}
+
+/// Marca como finalizadas todas las fases pendientes/en curso tras completar el trabajo.
+fn mark_all_phases_done(phases: &mut Value) {
+    if let Some(list) = phases.as_array_mut() {
+        for item in list.iter_mut() {
+            item["status"] = json!("done");
+            item["progress"] = json!(1.0);
+        }
+    }
+}
+
+/// Al fallar o cancelarse, marca las fases no completadas con el estado final.
+fn mark_unfinished_phases(phases: &mut Value, status: &str) {
+    if let Some(list) = phases.as_array_mut() {
+        for item in list.iter_mut() {
+            let current = item
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("pending");
+            if current != "done" {
+                item["status"] = json!(status);
+            }
+        }
+    }
+}
+
+fn update_phases(state: &AppState, job_id: &str, phases: &Value) {
+    let db = state.db();
+    let _ = db.lock().execute(
+        "UPDATE training_jobs SET phases_json = ?1, updated_at = ?2 WHERE id = ?3",
+        rusqlite::params![phases.to_string(), now_iso(), job_id],
+    );
 }
 
 fn update_job(
@@ -429,29 +559,28 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    }
-    let mut child = cmd.spawn().map_err(|e| {
-        AppError::Message(format!(
-            "No se pudo iniciar el proceso de entrenamiento: {e}"
-        ))
-    })?;
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| AppError::Message("No se pudo abrir stdin del worker.".into()))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AppError::Message("No se pudo abrir stdout del worker.".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| AppError::Message("No se pudo abrir stderr del worker.".into()))?;
+    // Proceso registrado en el gestor central (CREATE_NO_WINDOW, PID, estado y salida).
+    let (proc_id, mut child) = process::manager()
+        .spawn_child("python-training", "Entrenamiento RVC", &mut cmd)
+        .map_err(|e| {
+            AppError::Message(format!(
+                "No se pudo iniciar el proceso de entrenamiento: {e}"
+            ))
+        })?;
     let pid = child.id();
+    let (Some(stdin), Some(stdout), Some(stderr)) =
+        (child.stdin.take(), child.stdout.take(), child.stderr.take())
+    else {
+        process::kill_tree(pid);
+        process::finish_by_id(
+            &proc_id,
+            None,
+            Some("No se pudieron abrir stdin/stdout/stderr del worker.".into()),
+        );
+        return Err(AppError::Message(
+            "No se pudieron abrir los canales del worker de entrenamiento.".into(),
+        ));
+    };
     {
         let mut active = state.training.active.lock();
         *active = Some(ActiveTraining {
@@ -459,16 +588,18 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
             stdin,
             cancel_sent: false,
             pid,
+            process_id: proc_id.clone(),
             cancel_requested_at: None,
         });
     }
+    let phases_init = fresh_phases();
     {
         let db = state.db();
         let conn = db.lock();
         let now = now_iso();
         conn.execute(
-            "UPDATE training_jobs SET status = 'running', stage = 'starting', message = 'Iniciando motor RVC...', started_at = COALESCE(started_at, ?1), finished_at = NULL, error = NULL, updated_at = ?1 WHERE id = ?2",
-            rusqlite::params![now, job_id],
+            "UPDATE training_jobs SET status = 'running', stage = 'starting', progress = 0.0, phases_json = ?3, message = 'Iniciando motor RVC...', started_at = COALESCE(started_at, ?1), finished_at = NULL, error = NULL, updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![now, job_id, phases_init.to_string()],
         )?;
     }
     emit_job(&state, job_id);
@@ -490,10 +621,13 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
         }
     });
 
+    let proc_id_for_thread = proc_id;
+    let worker_pid_for_thread = pid;
     std::thread::spawn(move || {
         let mut result_event: Option<Value> = None;
         let mut last_error: Option<String> = None;
         let mut losses = serde_json::Map::new();
+        let mut phases = fresh_phases();
         let reader = BufReader::new(stdout);
         for line in reader.lines().map_while(Result::ok) {
             let trimmed = line.trim();
@@ -512,19 +646,18 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
                     let fraction = event
                         .get("progress")
                         .and_then(|v| v.as_f64())
-                        .unwrap_or(1.0);
+                        .unwrap_or(if st == "done" { 1.0 } else { 0.0 })
+                        .clamp(0.0, 1.0);
                     let (base, weight) = stage_bounds(stage);
-                    let progress = if st == "done" {
-                        base + weight
-                    } else {
-                        base + weight * fraction
-                    };
+                    let progress = stage_progress_for(st, base, weight, fraction);
                     let message = event.get("message").and_then(|v| v.as_str()).unwrap_or("");
                     let stage_label = stage_to_spanish(stage);
                     let msg = if st == "running" {
                         format!("{stage_label}: en curso")
                     } else if st == "done" {
                         format!("{stage_label}: completada")
+                    } else if message.is_empty() {
+                        format!("{stage_label}: {st}")
                     } else {
                         message.to_string()
                     };
@@ -533,10 +666,75 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
                         "cancelled" => "cancelled",
                         _ => "running",
                     };
+                    let phase_status = match st {
+                        "done" => "done",
+                        "error" => "error",
+                        "cancelled" => "cancelled",
+                        _ => "running",
+                    };
+                    let phase_fraction = if st == "done" {
+                        1.0
+                    } else if matches!(st, "error" | "cancelled") {
+                        phase_progress_before(&phases, stage).unwrap_or(fraction)
+                    } else {
+                        fraction
+                    };
+                    set_phase(&mut phases, stage, phase_status, phase_fraction, message);
+                    update_phases(&state, &job_id_owned, &phases);
                     let _ = persist_progress(
                         &state,
                         &job_id_owned,
                         Some(status),
+                        Some(stage),
+                        progress,
+                        None,
+                        None,
+                        None,
+                        None,
+                        event.get("elapsed_seconds").and_then(|v| v.as_f64()),
+                        Some(&msg),
+                    );
+                    emit_job(&state, &job_id_owned);
+                    if st == "cancelled" {
+                        // El worker ya emitio el estado cancelado. Si su cierre tarda (p. ej.
+                        // finalizacion de Python/PyTorch), terminar su arbol de forma proactiva
+                        // para no dejar procesos residuales.
+                        let state_kill = Arc::clone(&state);
+                        let job_kill = job_id_owned.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(400));
+                            let still_active = state_kill
+                                .training
+                                .active
+                                .lock()
+                                .as_ref()
+                                .map(|a| a.job_id == job_kill && a.pid == worker_pid_for_thread)
+                                .unwrap_or(false);
+                            if still_active {
+                                let _ = process::kill_tree(worker_pid_for_thread);
+                            }
+                        });
+                    }
+                }
+                "stage_progress" => {
+                    let stage = event.get("stage").and_then(|v| v.as_str()).unwrap_or("");
+                    let fraction = event
+                        .get("progress")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0)
+                        .clamp(0.0, 1.0);
+                    let (base, weight) = stage_bounds(stage);
+                    let progress = clamp_running(base + weight * fraction);
+                    let message = event.get("message").and_then(|v| v.as_str()).unwrap_or("");
+                    let percent = (fraction * 100.0).round() as i64;
+                    let stage_label = stage_to_spanish(stage);
+                    let msg = format!("{stage_label}: {percent} %");
+                    set_phase(&mut phases, stage, "running", fraction, message);
+                    update_phases(&state, &job_id_owned, &phases);
+                    let _ = persist_progress(
+                        &state,
+                        &job_id_owned,
+                        Some("running"),
                         Some(stage),
                         Some(progress),
                         None,
@@ -548,31 +746,6 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
                     );
                     emit_job(&state, &job_id_owned);
                 }
-                "stage_progress" => {
-                    let stage = event.get("stage").and_then(|v| v.as_str()).unwrap_or("");
-                    let fraction = event
-                        .get("progress")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(0.0);
-                    let (base, weight) = stage_bounds(stage);
-                    let progress = base + weight * fraction.clamp(0.0, 1.0);
-                    let message = event.get("message").and_then(|v| v.as_str()).unwrap_or("");
-                    let _ = persist_progress(
-                        &state,
-                        &job_id_owned,
-                        None,
-                        Some(stage),
-                        Some(progress),
-                        None,
-                        None,
-                        None,
-                        None,
-                        event.get("elapsed_seconds").and_then(|v| v.as_f64()),
-                        Some(&format!("{}: avanzando", stage_to_spanish(stage))),
-                    );
-                    emit_job(&state, &job_id_owned);
-                    let _ = message;
-                }
                 "progress" => {
                     let fraction = event
                         .get("progress")
@@ -580,9 +753,11 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
                         .unwrap_or(0.0)
                         .clamp(0.0, 1.0);
                     let (base, weight) = stage_bounds("train");
-                    let overall = base + weight * fraction;
+                    let overall = clamp_running(base + weight * fraction);
                     let epoch = event.get("epoch").and_then(|v| v.as_i64()).unwrap_or(0);
                     let total = event.get("total_epochs").and_then(|v| v.as_i64());
+                    let batch = event.get("batch").and_then(|v| v.as_i64());
+                    let total_batches = event.get("total_batches").and_then(|v| v.as_i64());
                     for key in ["loss_disc", "loss_gen", "loss_fm", "loss_mel", "loss_kl"] {
                         if let Some(v) = event.get(key) {
                             if !v.is_null() {
@@ -594,11 +769,27 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
                     let elapsed = event.get("elapsed_seconds").and_then(|v| v.as_f64());
                     let losses_text = serde_json::to_string(&Value::Object(losses.clone()))
                         .unwrap_or_else(|_| "{}".into());
-                    let message = if epoch > 0 {
-                        format!("Entrenando: epoca {epoch} de {}", total.unwrap_or(0))
+                    let checkpoint = event.get("checkpoint").filter(|v| v.is_object());
+                    let phase_detail = match (epoch, total, batch, total_batches) {
+                        (e, Some(t), Some(b), Some(tb)) if e > 0 => {
+                            format!("Época {e}/{t} · batch {b}/{tb}")
+                        }
+                        (e, Some(t), _, _) if e > 0 => format!("Época {e}/{t}"),
+                        _ => String::new(),
+                    };
+                    let message = if let Some(cp) = checkpoint {
+                        format!(
+                            "Checkpoint guardado: época {} · paso {}",
+                            cp.get("epoch").and_then(|v| v.as_i64()).unwrap_or(epoch),
+                            cp.get("step").and_then(|v| v.as_i64()).unwrap_or(0)
+                        )
+                    } else if epoch > 0 {
+                        format!("Entrenando: época {epoch} de {}", total.unwrap_or(0))
                     } else {
                         "Entrenando...".to_string()
                     };
+                    set_phase(&mut phases, "train", "running", fraction, &phase_detail);
+                    update_phases(&state, &job_id_owned, &phases);
                     let _ = persist_progress(
                         &state,
                         &job_id_owned,
@@ -663,7 +854,8 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
             }
         }
         let exit = child.wait();
-        let exit_code = exit.as_ref().map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
+        let exit_code_opt = exit.as_ref().ok().and_then(|s| s.code());
+        let exit_code = exit_code_opt.unwrap_or(-1);
         let _ = stderr_handle.join();
         let cancel_sent = {
             let mut active = state.training.active.lock();
@@ -690,10 +882,14 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
         };
         if let Some(result) = result_event {
             if exit_code == 0 && result.get("type").and_then(|v| v.as_str()) == Some("result") {
+                process::finish_by_id(&proc_id_for_thread, exit_code_opt, None);
                 if let Err(err) = finalize_training_success(&state, &job_id_owned, &result) {
                     let message = format!(
                         "El entrenamiento finalizo pero no se pudo exportar el modelo: {err}"
                     );
+                    mark_unfinished_phases(&mut phases, "error");
+                    set_phase(&mut phases, "verify", "error", 0.0, &message);
+                    update_phases(&state, &job_id_owned, &phases);
                     let _ = persist_progress(
                         &state,
                         &job_id_owned,
@@ -735,6 +931,17 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
                 format!("El motor de entrenamiento termino con codigo {exit_code}.")
             })
         };
+        process::finish_by_id(
+            &proc_id_for_thread,
+            exit_code_opt,
+            Some(if cancelled {
+                "Cancelado por el usuario".to_string()
+            } else {
+                message.clone()
+            }),
+        );
+        mark_unfinished_phases(&mut phases, if cancelled { "cancelled" } else { "error" });
+        update_phases(&state, &job_id_owned, &phases);
         {
             let db = state.db();
             let conn = db.lock();
@@ -762,13 +969,14 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
 
 fn stage_to_spanish(stage: &str) -> &'static str {
     match stage {
-        "preprocess" => "Preprocesado de audio",
-        "pitch" => "Extraccion de pitch (AstraF0)",
-        "hubert" => "Extraccion de caracteristicas (HuBERT)",
-        "prepare" => "Preparacion de lista y configuracion",
+        "preprocess" => "Preparación del dataset (audio)",
+        "pitch" => "Extracción de pitch (AstraF0)",
+        "hubert" => "Extracción de características (HuBERT)",
+        "prepare" => "Lista de entrenamiento y configuración",
         "train" => "Entrenamiento",
-        "index" => "Entrenamiento del indice FAISS",
-        "verify" => "Verificacion de artefactos",
+        "export" => "Generación del modelo de inferencia",
+        "index" => "Índice FAISS",
+        "verify" => "Verificación de artefactos",
         _ => "Motor",
     }
 }
@@ -918,6 +1126,13 @@ fn finalize_training_success(state: &AppState, job_id: &str, result: &Value) -> 
     });
     let training_params = job.params.clone();
     let now = now_iso();
+    let mut final_phases =
+        if job.phases.is_array() && !job.phases.as_array().map(|a| a.is_empty()).unwrap_or(true) {
+            job.phases.clone()
+        } else {
+            fresh_phases()
+        };
+    mark_all_phases_done(&mut final_phases);
     {
         let conn = db.lock();
         conn.execute(
@@ -951,11 +1166,10 @@ fn finalize_training_success(state: &AppState, job_id: &str, result: &Value) -> 
             )?;
         }
         conn.execute(
-            "UPDATE training_jobs SET status = 'completed', stage = 'completed', progress = 1.0, current_epoch = total_epochs, eta_seconds = 0, model_id = ?1, message = 'Entrenamiento completado. Modelo listo para usar.', error = NULL, finished_at = ?2, updated_at = ?2 WHERE id = ?3",
-            rusqlite::params![model_id, now, job_id],
+            "UPDATE training_jobs SET status = 'completed', stage = 'completed', progress = 1.0, current_epoch = total_epochs, eta_seconds = 0, phases_json = ?4, model_id = ?1, message = 'Entrenamiento completado. Modelo listo para usar.', error = NULL, finished_at = ?2, updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![model_id, now, job_id, final_phases.to_string()],
         )?;
     }
-    let _ = crate::sync::write_project_export(state, &job, Some(&model_id), Some(result));
     state.log_activity(
         "training",
         "Entrenamiento completado",
@@ -976,7 +1190,6 @@ fn finalize_training_success(state: &AppState, job_id: &str, result: &Value) -> 
         "training://completed",
         json!({"jobId": job_id, "status": "completed", "modelId": model_id}),
     );
-    let _ = crate::sync::enqueue_for_model_and_project(state, &model_id, job_id);
     Ok(())
 }
 
@@ -1008,33 +1221,87 @@ pub fn send_control(state: &Arc<AppState>, job_id: &str, command: &str) -> AppRe
         .and_then(|_| a.stdin.flush())
         .map_err(|e| AppError::Message(format!("No se pudo enviar el comando al motor: {e}")))?;
     if command == "cancel" {
-        let pid = a.pid;
         let job = job_id.to_string();
         let state_clone = Arc::clone(state);
+        // Respaldo acotado: si el worker no termina en ~11 s, se mata su arbol de procesos
+        // (sin taskkill) y el hilo sale en cuanto el trabajo deja de estar activo.
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(12));
-            let mut active = state_clone.training.active.lock();
-            if let Some(a) = active.as_mut() {
-                if a.job_id == job && a.cancel_sent {
-                    if let Some(t) = a.cancel_requested_at {
-                        if t.elapsed() >= Duration::from_secs(11) {
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::process::CommandExt;
-                                let _ = Command::new("taskkill")
-                                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                                    .creation_flags(0x08000000)
-                                    .stdout(Stdio::null())
-                                    .stderr(Stdio::null())
-                                    .status();
-                            }
+            let deadline = Instant::now() + Duration::from_secs(12);
+            loop {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                let (should_kill, pid) = {
+                    let active = state_clone.training.active.lock();
+                    match active.as_ref() {
+                        Some(a) if a.job_id == job && a.cancel_sent => {
+                            let expired = a
+                                .cancel_requested_at
+                                .map(|t| t.elapsed() >= Duration::from_secs(11))
+                                .unwrap_or(false);
+                            (expired, a.pid)
                         }
+                        _ => break,
                     }
+                };
+                if should_kill {
+                    process::kill_tree(pid);
+                    break;
                 }
             }
         });
     }
     Ok(())
+}
+
+/// Detiene el entrenamiento activo al cerrar la aplicacion: cancelacion cooperativa acotada y,
+/// si no responde, terminacion del arbol de procesos.
+pub fn shutdown_active(state: &Arc<AppState>) {
+    let (job_id, pid) = {
+        let mut active = state.training.active.lock();
+        match active.as_mut() {
+            Some(a) => {
+                a.cancel_sent = true;
+                if a.cancel_requested_at.is_none() {
+                    a.cancel_requested_at = Some(Instant::now());
+                }
+                let _ = a.stdin.write_all(b"cancel\n");
+                let _ = a.stdin.flush();
+                (a.job_id.clone(), a.pid)
+            }
+            None => return,
+        }
+    };
+    let deadline = Instant::now() + Duration::from_millis(1800);
+    while Instant::now() < deadline {
+        let still = state
+            .training
+            .active
+            .lock()
+            .as_ref()
+            .map(|a| a.job_id == job_id)
+            .unwrap_or(false);
+        if !still {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    process::kill_tree(pid);
+    let deadline = Instant::now() + Duration::from_millis(1200);
+    while Instant::now() < deadline {
+        let still = state
+            .training
+            .active
+            .lock()
+            .as_ref()
+            .map(|a| a.job_id == job_id)
+            .unwrap_or(false);
+        if !still {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 pub fn resume_training(
@@ -1158,4 +1425,37 @@ pub fn storage_of(state: &AppState) -> Storage {
 #[allow(dead_code)]
 pub fn unused_map() -> HashMap<String, String> {
     HashMap::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_keeps_value_on_error_or_cancel_and_caps_running() {
+        let (base, weight) = stage_bounds("train");
+        let running = stage_progress_for("running", base, weight, 0.5).unwrap();
+        assert!((running - 0.63).abs() < 1e-9, "running={running}");
+        let done = stage_progress_for("done", base, weight, 0.0).unwrap();
+        assert!((done - 0.90).abs() < 1e-9, "done={done}");
+        // Cancelar o fallar no debe hacer retroceder el progreso.
+        assert_eq!(stage_progress_for("cancelled", base, weight, 0.0), None);
+        assert_eq!(stage_progress_for("error", base, weight, 0.0), None);
+        // Mientras se ejecuta nunca se alcanza 1.0.
+        let (b, w) = stage_bounds("verify");
+        assert!(stage_progress_for("done", b, w, 1.0).unwrap() <= 0.99);
+        // Fases: todas empiezan pendientes y se marcan completadas al finalizar.
+        let mut phases = fresh_phases();
+        assert_eq!(phases.as_array().unwrap().len(), 8);
+        set_phase(&mut phases, "train", "running", 0.5, "epoca 1/2");
+        assert_eq!(phase_progress_before(&phases, "train"), Some(0.5));
+        mark_unfinished_phases(&mut phases, "cancelled");
+        assert_eq!(phase_progress_before(&phases, "train"), Some(0.5));
+        mark_all_phases_done(&mut phases);
+        assert!(phases
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["status"] == "done"));
+    }
 }

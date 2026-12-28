@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import logging
@@ -75,6 +76,27 @@ from train.mel_processing import mel_spectrogram_torch, spec_to_mel_torch
 from train.process_ckpt import savee
 
 global_step = 0
+
+
+def _par2_progress(event, **fields):
+    """Emite un evento estructurado (una linea) que el worker de Par2 RVC parsea.
+
+    El formato es `PAR2_PROGRESS {json}` por stdout. No altera el entrenamiento de RVC;
+    solo anade telemetria real (epocas, batches, perdidas, checkpoints y fin).
+    """
+    try:
+        payload = {"event": event}
+        payload.update(fields)
+        print("PAR2_PROGRESS " + json.dumps(payload, ensure_ascii=False), flush=True)
+    except Exception:
+        pass
+
+
+def _par2_float(value, digits=4):
+    try:
+        return round(float(value), digits)
+    except Exception:
+        return None
 
 
 class EpochRecorder:
@@ -258,7 +280,21 @@ def run(rank, n_gpus, hps, logger, use_ddp):
         if saved_epoch >= hps.total_epoch:
             if rank == 0:
                 logger.info("Already trained %s/%s epochs", saved_epoch, hps.total_epoch)
+                _par2_progress(
+                    "already_trained",
+                    epoch=int(saved_epoch),
+                    total_epochs=int(hps.total_epoch),
+                    total_batches=int(len(train_loader)),
+                )
             return
+        if rank == 0:
+            _par2_progress(
+                "resume",
+                saved_epoch=int(saved_epoch),
+                start_epoch=int(start_epoch),
+                total_epochs=int(hps.total_epoch),
+                total_batches=int(len(train_loader)),
+            )
         # The speaker embedding can grow on resume, leaving a fresh optimizer.
         for optimizer in (optim_g, optim_d):
             for group in optimizer.param_groups:
@@ -332,6 +368,7 @@ def train_and_evaluate(
 
     train_loader.batch_sampler.set_epoch(epoch)
     global global_step
+    epoch_started_at = ttime()
 
     net_g.train()
     net_d.train()
@@ -420,6 +457,15 @@ def train_and_evaluate(
 
     # Run steps
     epoch_recorder = EpochRecorder()
+    total_batches = len(train_loader)
+    if rank == 0:
+        _par2_progress(
+            "epoch_start",
+            epoch=int(epoch),
+            total_epochs=int(hps.total_epoch),
+            total_batches=int(total_batches),
+        )
+    last_batch_emit = 0.0
     for batch_idx, info in data_iterator:
         # Data
         ## Unpack
@@ -525,6 +571,27 @@ def train_and_evaluate(
         scaler.update()
 
         if rank == 0:
+            now_batch = ttime()
+            if (
+                batch_idx == 0
+                or batch_idx + 1 >= total_batches
+                or now_batch - last_batch_emit >= 0.15
+            ):
+                last_batch_emit = now_batch
+                _par2_progress(
+                    "batch",
+                    epoch=int(epoch),
+                    total_epochs=int(hps.total_epoch),
+                    batch=int(batch_idx + 1),
+                    total_batches=int(total_batches),
+                    global_step=int(global_step),
+                    lr=_par2_float(optim_g.param_groups[0]["lr"], 6),
+                    loss_disc=_par2_float(loss_disc),
+                    loss_gen=_par2_float(loss_gen),
+                    loss_fm=_par2_float(loss_fm),
+                    loss_mel=_par2_float(loss_mel),
+                    loss_kl=_par2_float(loss_kl),
+                )
             if global_step % hps.train.log_interval == 0:
                 lr = optim_g.param_groups[0]["lr"]
                 logger.info(
@@ -586,6 +653,14 @@ def train_and_evaluate(
         global_step += 1
     # /Run steps
 
+    if rank == 0:
+        _par2_progress(
+            "epoch_end",
+            epoch=int(epoch),
+            total_epochs=int(hps.total_epoch),
+            seconds=round(ttime() - epoch_started_at, 2),
+        )
+
     if epoch % hps.save_every_epoch == 0 and rank == 0:
         utils.save_checkpoint_pair(
             hps.model_dir,
@@ -595,26 +670,36 @@ def train_and_evaluate(
             (net_g, optim_g),
             (net_d, optim_d),
         )
+        saved_weights = None
         if rank == 0 and hps.save_every_weights == "1":
             if hasattr(net_g, "module"):
                 ckpt = net_g.module.state_dict()
             else:
                 ckpt = net_g.state_dict()
+            saved_weights = savee(
+                ckpt,
+                hps.sample_rate,
+                hps.name + "_e%s_s%s" % (epoch, global_step),
+                epoch,
+                hps.version,
+                hps,
+            )
             logger.info(
                 i18n("正在保存检查点 %s_e%s：%s")
                 % (
                     hps.name,
                     epoch,
-                    savee(
-                        ckpt,
-                        hps.sample_rate,
-                        hps.name + "_e%s_s%s" % (epoch, global_step),
-                        epoch,
-                        hps.version,
-                        hps,
-                    ),
+                    saved_weights,
                 )
             )
+        _par2_progress(
+            "checkpoint",
+            epoch=int(epoch),
+            total_epochs=int(hps.total_epoch),
+            step=int(global_step),
+            file="G_%s.pth" % (utils.LATEST_CHECKPOINT if hps.if_latest else global_step),
+            weights=str(saved_weights) if saved_weights is not None else None,
+        )
 
     if rank == 0:
         logger.info(i18n("====> 轮次：{} {}").format(epoch, epoch_recorder.record()))
@@ -631,6 +716,17 @@ def train_and_evaluate(
                 savee(ckpt, hps.sample_rate, hps.name, epoch, hps.version, hps)
             )
         )
+        _par2_progress(
+            "complete",
+            epoch=int(epoch),
+            total_epochs=int(hps.total_epoch),
+            total_batches=int(len(train_loader)),
+        )
+        try:
+            sys.stdout.flush()
+            sys.stderr.flush()
+        except Exception:
+            pass
         sleep(1)
         os._exit(0)
 

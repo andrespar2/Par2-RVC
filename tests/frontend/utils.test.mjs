@@ -75,5 +75,6 @@ test("etiquetas y tonos de estado", () => {
   assert.equal(statusTone("paused"), "warning");
   assert.equal(sourceLabel("microphone"), "Micrófono · tiempo real");
   assert.equal(stageLabel("train"), "Entrenamiento de la red");
-  assert.equal(categoryLabel("sync"), "GitHub");
+  assert.equal(stageLabel("export"), "Exportación");
+  assert.equal(categoryLabel("admin"), "Administración");
 });

@@ -8,7 +8,6 @@ export type PageId =
   | "tts"
   | "recordings"
   | "history"
-  | "sync"
   | "settings";
 
 export interface RealtimeSettings {
@@ -34,17 +33,6 @@ export interface TtsDefaults {
   rate: number;
 }
 
-export interface SyncConfig {
-  enabled: boolean;
-  autoSync: boolean;
-  owner: string;
-  repo: string;
-  branch: string;
-  include: string[];
-  largeFileThresholdMb: number;
-  releaseTag: string;
-}
-
 export interface TrainingDefaults {
   characterName: string;
   epochs: number;
@@ -67,7 +55,6 @@ export interface Settings {
   realtime: RealtimeSettings;
   tts: TtsDefaults;
   training: TrainingDefaults;
-  sync: SyncConfig;
 }
 
 export interface AudioDevice {
@@ -203,6 +190,14 @@ export interface Dataset {
   status: string;
 }
 
+export interface TrainingPhase {
+  id: string;
+  label: string;
+  status: "pending" | "running" | "done" | "error" | "cancelled" | string;
+  progress: number;
+  detail?: string;
+}
+
 export interface TrainingJob {
   id: string;
   characterId: string | null;
@@ -216,6 +211,7 @@ export interface TrainingJob {
   totalEpochs: number;
   progress: number;
   losses: Record<string, number>;
+  phases: TrainingPhase[];
   etaSeconds: number | null;
   elapsedSeconds: number;
   message: string;
@@ -299,63 +295,36 @@ export interface Activity {
   createdAt: string;
 }
 
-export interface SyncJob {
-  id: number;
-  entityType: string;
-  entityId: string;
-  category: string;
-  action: string;
-  localPath: string;
-  remotePath: string;
-  sha256: string;
-  sizeBytes: number;
-  status: string;
-  attempts: number;
-  lastError: string | null;
-  nextAttemptAt: string | null;
-  createdAt: string;
-  updatedAt: string;
+export interface ActivationStatus {
+  state: "unactivated" | "active" | "expired" | "inactive" | "corrupt" | "clock_rollback" | string;
+  usable: boolean;
+  message: string;
+  activatedAt: string | null;
+  expiresAt: string | null;
+  durationDays: number | null;
+  remainingSeconds: number;
+  remainingText: string;
+  maxSeenAt: string | null;
+  adminInitialized: boolean;
+  serverTime: string;
 }
 
-export interface SyncHistory {
-  id: number;
-  queueId: number | null;
-  action: string;
-  status: string;
-  detail: string;
-  createdAt: string;
-  durationMs: number;
+export interface ProcessRecord {
+  id: string;
+  name: string;
+  purpose: string;
+  state: string;
+  pid: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+  exitCode: number | null;
+  error: string | null;
 }
 
-export interface SyncConnection {
-  ok?: boolean;
-  login?: string;
-  repo?: string;
-  private?: boolean;
-  branch?: string;
-  branchExists?: boolean;
-  canPush?: boolean;
-  scopes?: string;
-  message?: string;
-  checkedAt?: string;
-}
-
-export interface SyncState {
-  config: SyncConfig;
-  hasToken: boolean;
-  tokenSource: string | null;
-  counts: Record<string, number>;
-  jobs: SyncJob[];
-  history: SyncHistory[];
-  activity: Activity[];
-  runtime: {
-    processing: boolean;
-    message: string;
-    lastError: string | null;
-    lastSuccessAt: string | null;
-    connection: SyncConnection | null;
-    updatedAt: string | null;
-  };
+export interface AdminAuthResponse {
+  token: string;
+  status: ActivationStatus;
+  processes: ProcessRecord[];
 }
 
 export interface Waveform {

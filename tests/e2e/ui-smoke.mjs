@@ -1,9 +1,12 @@
 // Prueba E2E sobre la aplicación real (Tauri WebView2) mediante CDP y Playwright.
 // Requisitos:
 //   1. La app debe estar abierta con WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
-//   2. Para la fase de sincronizacion, el proceso debe tener PAR2RVC_SYNC_TOKEN (se usa una rama/etiqueta de prueba).
-// Uso: node tests/e2e/ui-smoke.mjs [--skip-realtime] [--skip-sync] [--skip-tts] [--only-shots]
+//   2. Para no tocar la seguridad real del equipo, lanzar la app con PAR2RVC_SECURITY_DIR apuntando a
+//      una carpeta temporal vacía. La prueba inicializa el administrador local desde la interfaz
+//      con credenciales aleatorias efímeras (nunca se guardan ni se imprimen).
+// Uso: node tests/e2e/ui-smoke.mjs [--skip-realtime] [--skip-tts] [--only-shots]
 import { chromium } from "playwright-core";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,8 +23,9 @@ const CDP_URL = process.env.PAR2RVC_CDP_URL || "http://127.0.0.1:9222";
 const SMOKE_DIR = process.env.PAR2RVC_SMOKE_DIR || "C:\\Users\\Usuario\\AppData\\Local\\Temp\\opencode\\par2-smoke";
 const MODEL_PATH = process.env.PAR2RVC_E2E_MODEL || path.join(ROOT, "engines", "rvc", "assets", "weights", "par2_smoke_v1.pth");
 const INDEX_PATH = process.env.PAR2RVC_E2E_INDEX || path.join(ROOT, "engines", "rvc", "assets", "indices", "par2_smoke_v1_added_IVF46_Flat_nprobe_1_par2_smoke_v1_v2.index");
-const SYNC_BRANCH = process.env.PAR2RVC_E2E_SYNC_BRANCH || "par2rvc-sync-test";
-const SYNC_TAG = process.env.PAR2RVC_E2E_SYNC_TAG || "par2rvc-sync-test-assets";
+// Credenciales efímeras solo para la carpeta de seguridad temporal de la prueba.
+const TEST_ADMIN_USER = "e2e_admin";
+let testAdminPassword = `E2e!${crypto.randomBytes(8).toString("hex")}Aa`;
 
 const results = [];
 const consoleErrors = [];
@@ -81,13 +85,85 @@ async function main() {
   const fieldSelect = (labelRegex) => field(labelRegex).locator("select").first();
 
   // -----------------------------------------------------------------------
-  // 0. Inicio y espera del motor
+  // 0. Activación local: pantalla inicial, alta del administrador desde la
+  //    interfaz (entrada local segura), activación, cambio de contraseña,
+  //    cierre de sesión y nuevo inicio con la contraseña nueva.
   // -----------------------------------------------------------------------
-  await page.locator(".nav-item", { hasText: "Inicio" }).first().click({ timeout: 15000 }).catch(() => undefined);
-  await step("inicio: interfaz cargada en espanol", async () => {
+  await step("activacion: pantalla de producto no activado y backend bloqueado", async () => {
+    await page.locator(".gate-screen").waitFor({ timeout: 30000 });
+    const title = (await page.locator(".gate-title").innerText()).trim();
+    if (!/no activado/i.test(title)) throw new Error("Titulo de gate inesperado: " + title);
+    const st = await invoke("get_activation_status");
+    if (st.usable) throw new Error("La app deberia empezar sin activar en una carpeta de seguridad nueva");
+    let blocked = "";
+    try {
+      const s = await invoke("get_settings");
+      await invoke("save_settings", { settings: s });
+    } catch (e) {
+      blocked = String(e?.message ?? e);
+    }
+    if (!/activaci/i.test(blocked)) throw new Error("El backend no bloqueo save_settings sin activacion: " + blocked);
+    await shot("12-activacion.png");
+    return { gateTitle: title, backendBlocked: true };
+  });
+
+  await step("admin UI: atajo Ctrl+Alt+Shift+A, alta local, activacion y cambio de contrasena", async () => {
+    await page.keyboard.press("Control+Alt+Shift+A");
+    await page.locator(".modal-title", { hasText: "Administración local" }).waitFor({ timeout: 10000 });
+    await page.locator("#admin-username").fill(TEST_ADMIN_USER);
+    await page.locator("#admin-password").fill(testAdminPassword);
+    await page.locator("#admin-password2").fill(testAdminPassword);
+    await page.getByRole("button", { name: "Inicializar administrador" }).click();
+    await page.getByText("Activación temporal").first().waitFor({ timeout: 20000 });
+
+    // Activar 15 días desde la UI
+    const daysInput = page.locator('input[aria-label="Duración personalizada en días"]');
+    await daysInput.fill("15");
+    await page.getByRole("button", { name: "Activar", exact: true }).click();
+    let st = null;
+    for (let i = 0; i < 30; i++) {
+      st = await invoke("get_activation_status");
+      if (st.usable && st.durationDays === 15) break;
+      await sleep(300);
+    }
+    if (!st?.usable || st.durationDays !== 15) throw new Error("La activacion de 15 dias no se aplico: " + JSON.stringify(st));
+    await shot("13-admin.png");
+
+    // Cambiar contraseña desde la UI
+    const newPassword = `E2e!Nueva${crypto.randomBytes(8).toString("hex")}Aa`;
+    await page.locator("#admin-current-password").fill(testAdminPassword);
+    await page.locator("#admin-new-password").fill(newPassword);
+    await page.locator("#admin-new-password2").fill(newPassword);
+    await page.getByRole("button", { name: "Actualizar contraseña" }).click();
+    await sleep(900);
+    testAdminPassword = newPassword;
+
+    // Cerrar sesión y comprobar contraseña antigua (falla) y nueva (funciona)
+    await page.getByRole("button", { name: "Cerrar sesión" }).click();
+    await page.locator("#admin-username").waitFor({ timeout: 10000 });
+    await page.locator("#admin-username").fill(TEST_ADMIN_USER);
+    await page.locator("#admin-password").fill("ClaveIncorrectaDePrueba123");
+    await page.getByRole("button", { name: "Iniciar sesión" }).click();
+    await page.locator(".modal .alert-danger").waitFor({ timeout: 15000 });
+    await page.locator("#admin-password").fill(testAdminPassword);
+    await page.getByRole("button", { name: "Iniciar sesión" }).click();
+    await page.getByText("Activación temporal").first().waitFor({ timeout: 20000 });
+
+    // La lista de procesos debe estar visible en el panel
+    await page.getByText("Procesos secundarios").waitFor({ timeout: 10000 });
+    await shot("13-admin.png");
+    await page.locator(".modal-header button[aria-label='Cerrar']").click();
+    await page.locator(".modal").waitFor({ state: "detached", timeout: 10000 });
+    return { activatedDays: st.durationDays, expiresAt: st.expiresAt, passwordChanged: true, wrongPasswordRejected: true, sessionRelogin: true };
+  });
+
+  await step("inicio: interfaz cargada en espanol y sin GitHub en la navegacion", async () => {
     await page.locator(".hero-title").waitFor({ timeout: 30000 });
     const title = await page.locator(".hero-title").innerText();
     if (!/estudio de voz/i.test(title)) throw new Error("Titulo inesperado: " + title);
+    const navText = await page.locator(".sidebar").innerText();
+    if (/github|sincronizaci/i.test(navText)) throw new Error("La navegacion aun menciona GitHub/sincronizacion: " + navText);
+    if (!/Desarrollado por: andrespar2/.test(navText)) throw new Error("Falta el credito en la barra lateral");
     return title.replace(/\s+/g, " ");
   });
   await step("inicio: sonda del motor completa", async () => {
@@ -378,37 +454,59 @@ async function main() {
   }
 
   // -----------------------------------------------------------------------
-  // 6. Sincronizacion real con GitHub (rama y release de prueba)
+  // 6. Activacion: vencimiento real, bloqueo, desactivacion, renovacion y datos
   // -----------------------------------------------------------------------
-  if (!args.has("--skip-sync")) {
-    await step("GitHub: probar conexion con el token del entorno", async () => {
-      const state = await invoke("sync_get_state");
-      if (!state.hasToken) throw new Error("No hay token de GitHub disponible en el proceso (PAR2RVC_SYNC_TOKEN / GCM)");
-      const res = await invoke("sync_test_connection");
-      if (!res.ok) throw new Error("Prueba de conexion fallida: " + res.message);
-      return { login: res.login, repo: res.repo, branch: res.branch, branchExists: res.branchExists, canPush: res.canPush, private: res.private, tokenSource: state.tokenSource };
-    });
-    await step("GitHub: configurar rama de prueba, encolar y sincronizar secuencialmente", async () => {
-      const cfg = {
-        enabled: true, autoSync: false, owner: "andrespar2", repo: "Par2-RVC", branch: SYNC_BRANCH,
-        include: ["models", "audios", "texts", "projects", "config"], largeFileThresholdMb: 1, releaseTag: SYNC_TAG,
-      };
-      await invoke("sync_save_config", { config: cfg });
-      const enq = await invoke("sync_enqueue_all");
-      const proc = await invoke("sync_process_now");
-      const state = await invoke("sync_get_state");
-      return { queued: enq.queued, processed: proc.processed, failed: proc.failed, counts: state.counts, message: proc.message, firstJobs: state.jobs.slice(0, 8).map((j) => ({ remotePath: j.remotePath, status: j.status, sizeBytes: j.sizeBytes, error: j.lastError })) };
-    });
-    await step("GitHub: pagina de sincronizacion con cola completada", async () => {
-      await nav("GitHub", "Sincronización con GitHub");
-      await sleep(2500);
-      await shot("09-github.png");
-      const state = await invoke("sync_get_state");
-      const men = state.jobs.filter((j) => j.category === "models");
-      const done = state.jobs.filter((j) => j.status === "done").length;
-      return { jobs: state.jobs.length, done, counts: state.counts, modelJobs: men.map((j) => ({ remotePath: j.remotePath, status: j.status, error: j.lastError })) };
-    });
-  }
+  await step("activacion: vencimiento, bloqueo de gate, desactivacion, renovacion y datos intactos", async () => {
+    const login = await invoke("admin_login", { username: TEST_ADMIN_USER, password: testAdminPassword });
+    const token = login.token;
+    const before = await invoke("list_characters");
+    // Duracion fraccionaria minima solo para pruebas internas (~1,7 s).
+    await invoke("admin_activate", { token, days: 0.00002 });
+    let expired = null;
+    for (let i = 0; i < 40; i++) {
+      expired = await invoke("get_activation_status");
+      if (expired.state === "expired" && !expired.usable) break;
+      await sleep(400);
+    }
+    if (expired?.state !== "expired" || expired.usable) throw new Error("No vencio la activacion: " + JSON.stringify(expired));
+    await page.locator(".gate-screen").waitFor({ timeout: 15000 });
+    const gateTitle = (await page.locator(".gate-title").innerText()).trim();
+    if (!/vencid/i.test(gateTitle)) throw new Error("Titulo de vencimiento inesperado: " + gateTitle);
+    await shot("14-activacion-vencida.png");
+    let blocked = "";
+    try {
+      await invoke("tts_generate", { input: { text: "x", language: "es", engine: "sapi", voice: "", rate: 1, pitch: 0, rvcPitch: 0, rvcIndexRate: 0, rvcProtect: 0.33, format: "wav" } });
+    } catch (e) {
+      blocked = String(e?.message ?? e);
+    }
+    if (!/activaci/i.test(blocked)) throw new Error("El backend no bloqueo TTS al vencer: " + blocked);
+    const after = await invoke("list_characters");
+    if (after.length < before.length) throw new Error("Se perdieron personajes al vencer la activacion");
+
+    const inactive = await invoke("admin_deactivate", { token });
+    if (inactive.usable || inactive.state !== "inactive") throw new Error("La desactivacion fallo: " + JSON.stringify(inactive));
+    let gateInactive = "";
+    for (let i = 0; i < 30; i++) {
+      gateInactive = (await page.locator(".gate-title").innerText().catch(() => "")).trim();
+      if (/desactivada/i.test(gateInactive)) break;
+      await sleep(400);
+    }
+    if (!/desactivada/i.test(gateInactive)) throw new Error("El gate no mostro la activacion desactivada: " + gateInactive);
+
+    const renewed = await invoke("admin_activate", { token, days: 30 });
+    if (!renewed.usable) throw new Error("La renovacion fallo: " + JSON.stringify(renewed));
+    // Al renovar, la app vuelve al shell en la ultima pagina visitada (puede no ser Inicio).
+    await page.locator(".app-shell").waitFor({ timeout: 20000 });
+    await invoke("admin_logout", { token });
+    return {
+      expiryGateTitle: gateTitle,
+      ttsBlockedWhenExpired: true,
+      inactiveGateTitle: gateInactive,
+      renewedDays: renewed.durationDays,
+      charactersBefore: before.length,
+      charactersAfter: after.length,
+    };
+  });
 
   // Historial final con actividad
   await step("historial final con actividad registrada", async () => {

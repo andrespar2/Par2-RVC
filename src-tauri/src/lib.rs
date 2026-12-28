@@ -5,11 +5,12 @@ mod db;
 mod engine;
 mod error;
 mod models;
+mod process;
 mod realtime;
 mod rows;
+mod security;
 mod state;
 mod storage;
-mod sync;
 mod training;
 mod tts;
 
@@ -52,9 +53,19 @@ fn open_initial_storage() -> Result<(Storage, Arc<Db>), String> {
     ))
 }
 
+/// Detiene los procesos secundarios de la aplicación antes de salir.
+/// Idempotente: se puede llamar varias veces sin efectos adversos.
+pub fn shutdown_background_work(state: &Arc<AppState>) {
+    if state.realtime.is_active() {
+        let _ = crate::realtime::stop(state);
+    }
+    crate::training::shutdown_active(state);
+    crate::process::manager().shutdown_all();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -66,7 +77,7 @@ pub fn run() {
             write_version_marker(
                 &storage,
                 &format!(
-                    "Par2 RVC {}\nAlmacenamiento: {}\nMotor: {}\n",
+                    "Par2 RVC {}\nAlmacenamiento: {}\nMotor: {}\nDesarrollado por: andrespar2\n",
                     env!("CARGO_PKG_VERSION"),
                     clean_path(&storage.root),
                     clean_path(&engine.engine_dir)
@@ -87,7 +98,6 @@ pub fn run() {
                 "info",
             );
             state.spawn_engine_probe();
-            tauri::async_runtime::spawn(sync::auto_sync_worker(state.clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -144,18 +154,26 @@ pub fn run() {
             commands::recordings::delete_recording,
             commands::recordings::list_activity_log,
             commands::recordings::clear_activity_log,
-            // Sincronizacion GitHub
-            commands::sync::sync_get_state,
-            commands::sync::sync_save_config,
-            commands::sync::sync_set_token,
-            commands::sync::sync_delete_token,
-            commands::sync::sync_test_connection,
-            commands::sync::sync_process_now,
-            commands::sync::sync_enqueue_all,
-            commands::sync::sync_retry_failed,
-            commands::sync::sync_clear_completed,
-            commands::sync::sync_delete_job,
+            // Administracion local y activacion offline
+            commands::admin::get_activation_status,
+            commands::admin::admin_setup,
+            commands::admin::admin_login,
+            commands::admin::admin_logout,
+            commands::admin::admin_validate,
+            commands::admin::admin_change_password,
+            commands::admin::admin_activate,
+            commands::admin::admin_deactivate,
+            commands::admin::admin_processes,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Par2 RVC");
+        .build(tauri::generate_context!())
+        .expect("error while building Par2 RVC");
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<Arc<AppState>>() {
+                shutdown_background_work(&state);
+            } else {
+                crate::process::manager().shutdown_all();
+            }
+        }
+    });
 }

@@ -1,7 +1,5 @@
 use crate::error::AppResult;
-use crate::models::{
-    Activity, Character, Dataset, Model, Recording, SyncHistory, SyncJob, TrainingJob, TtsItem,
-};
+use crate::models::{Activity, Character, Dataset, Model, Recording, TrainingJob, TtsItem};
 use rusqlite::{params, Connection, Row};
 use serde_json::Value;
 
@@ -130,7 +128,7 @@ pub fn get_character(conn: &Connection, id: &str) -> AppResult<Option<Character>
     Ok(rows.next().and_then(|r| r.ok()))
 }
 
-pub const JOB_COLS: &str = "id, character_id, dataset_id, name, exp_name, params_json, status, stage, current_epoch, total_epochs, progress, losses_json, eta_seconds, elapsed_seconds, message, log_path, model_id, error, created_at, updated_at, started_at, finished_at";
+pub const JOB_COLS: &str = "id, character_id, dataset_id, name, exp_name, params_json, status, stage, current_epoch, total_epochs, progress, losses_json, phases_json, eta_seconds, elapsed_seconds, message, log_path, model_id, error, created_at, updated_at, started_at, finished_at";
 
 pub fn training_from_row(row: &Row) -> rusqlite::Result<TrainingJob> {
     Ok(TrainingJob {
@@ -149,16 +147,17 @@ pub fn training_from_row(row: &Row) -> rusqlite::Result<TrainingJob> {
             &row.get::<_, String>(11)?,
             Value::Object(Default::default()),
         ),
-        eta_seconds: row.get(12)?,
-        elapsed_seconds: row.get(13)?,
-        message: row.get(14)?,
-        log_path: row.get(15)?,
-        model_id: row.get(16)?,
-        error: row.get(17)?,
-        created_at: row.get(18)?,
-        updated_at: row.get(19)?,
-        started_at: row.get(20)?,
-        finished_at: row.get(21)?,
+        phases: json_or(&row.get::<_, String>(12)?, Value::Array(Vec::new())),
+        eta_seconds: row.get(13)?,
+        elapsed_seconds: row.get(14)?,
+        message: row.get(15)?,
+        log_path: row.get(16)?,
+        model_id: row.get(17)?,
+        error: row.get(18)?,
+        created_at: row.get(19)?,
+        updated_at: row.get(20)?,
+        started_at: row.get(21)?,
+        finished_at: row.get(22)?,
     })
 }
 
@@ -313,53 +312,6 @@ pub fn list_activity(
             detail: row.get(3)?,
             level: row.get(4)?,
             created_at: row.get(5)?,
-        })
-    })?;
-    Ok(rows.filter_map(|r| r.ok()).collect())
-}
-
-pub fn sync_job_from_row(row: &Row) -> rusqlite::Result<SyncJob> {
-    Ok(SyncJob {
-        id: row.get(0)?,
-        entity_type: row.get(1)?,
-        entity_id: row.get(2)?,
-        category: row.get(3)?,
-        action: row.get(4)?,
-        local_path: row.get(5)?,
-        remote_path: row.get(6)?,
-        sha256: row.get(7)?,
-        size_bytes: row.get(8)?,
-        status: row.get(9)?,
-        attempts: row.get(10)?,
-        last_error: row.get(11)?,
-        next_attempt_at: row.get(12)?,
-        created_at: row.get(13)?,
-        updated_at: row.get(14)?,
-    })
-}
-
-pub const SYNC_COLS: &str = "id, entity_type, entity_id, category, action, local_path, remote_path, sha256, size_bytes, status, attempts, last_error, next_attempt_at, created_at, updated_at";
-
-pub fn list_sync_jobs(conn: &Connection, limit: i64) -> AppResult<Vec<SyncJob>> {
-    let sql = format!("SELECT {SYNC_COLS} FROM sync_queue ORDER BY id DESC LIMIT ?1");
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![limit], sync_job_from_row)?;
-    Ok(rows.filter_map(|r| r.ok()).collect())
-}
-
-pub fn list_sync_history(conn: &Connection, limit: i64) -> AppResult<Vec<SyncHistory>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, queue_id, action, status, detail, created_at, duration_ms FROM sync_history ORDER BY id DESC LIMIT ?1",
-    )?;
-    let rows = stmt.query_map(params![limit], |row| {
-        Ok(SyncHistory {
-            id: row.get(0)?,
-            queue_id: row.get(1)?,
-            action: row.get(2)?,
-            status: row.get(3)?,
-            detail: row.get(4)?,
-            created_at: row.get(5)?,
-            duration_ms: row.get(6)?,
         })
     })?;
     Ok(rows.filter_map(|r| r.ok()).collect())

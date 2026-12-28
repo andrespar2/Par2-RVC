@@ -1,10 +1,10 @@
 use crate::db::Db;
-use crate::engine::{probe_engine, EnginePaths};
+use crate::engine::{probe_engine, probe_engine_with, EnginePaths};
 use crate::error::{AppError, AppResult};
 use crate::models::Settings;
 use crate::realtime::RealtimeManager;
+use crate::security::SecurityService;
 use crate::storage::{atomic_write, clean_path, now_iso, Storage};
-use crate::sync::SyncManager;
 use crate::training::TrainingManager;
 use once_cell::sync::OnceCell;
 use parking_lot::RwLock;
@@ -24,7 +24,7 @@ pub struct AppState {
     pub probe_running: AtomicBool,
     pub realtime: RealtimeManager,
     pub training: TrainingManager,
-    pub sync: SyncManager,
+    pub security: Arc<SecurityService>,
     pub handle: OnceCell<AppHandle>,
     pub storage_switch: tokio::sync::Mutex<()>,
 }
@@ -40,7 +40,7 @@ impl AppState {
             probe_running: AtomicBool::new(false),
             realtime: RealtimeManager::new(),
             training: TrainingManager::new(),
-            sync: SyncManager::new(),
+            security: Arc::new(SecurityService::new_default()),
             handle: OnceCell::new(),
             storage_switch: tokio::sync::Mutex::new(()),
         }
@@ -100,7 +100,8 @@ impl AppState {
             if state.probe_running.swap(true, Ordering::SeqCst) {
                 return;
             }
-            let result = probe_engine(&state.engine);
+            // El refresco manual si sondea DirectML (experimental, solo relevante en modo GPU).
+            let result = probe_engine_with(&state.engine, true);
             *state.engine_probe.write() = Some(result.clone());
             state.probe_running.store(false, Ordering::SeqCst);
             state.emit("engine://probe", result);
@@ -215,10 +216,6 @@ pub fn archive_database_backup(storage: &Storage) -> AppResult<()> {
 pub fn recover_interrupted_jobs(db: &Db) {
     let _ = db.lock().execute(
         "UPDATE training_jobs SET status = 'interrupted', message = 'La aplicacion se cerro durante el entrenamiento. Puedes reanudarlo desde el ultimo checkpoint.', updated_at = ?1 WHERE status IN ('preparing','running','paused')",
-        rusqlite::params![now_iso()],
-    );
-    let _ = db.lock().execute(
-        "UPDATE sync_queue SET status = 'pending', updated_at = ?1 WHERE status = 'running'",
         rusqlite::params![now_iso()],
     );
 }

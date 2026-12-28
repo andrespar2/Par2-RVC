@@ -1,6 +1,7 @@
 // Verificacion del paquete portable extraido: motor descubierto junto al .exe, Piper y RVC reales.
 // Uso: node tests/e2e/portable-check.mjs   (con la app portable abierta y CDP en 9222)
 import { chromium } from "playwright-core";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,11 +42,29 @@ async function main() {
     }
   };
 
+  await step("activacion local del paquete portable (carpeta de seguridad temporal)", async () => {
+    let st = await invoke("get_activation_status");
+    if (!st.usable) {
+      if (st.adminInitialized) {
+        throw new Error("La carpeta de seguridad temporal ya estaba inicializada y sin activar; usa una carpeta nueva para la prueba portable.");
+      }
+      const username = "portable_e2e_admin";
+      const password = `Portable!${crypto.randomBytes(8).toString("hex")}Aa`;
+      const setup = await invoke("admin_setup", { username, password });
+      st = await invoke("admin_activate", { token: setup.token, days: 30 });
+      await invoke("admin_logout", { token: setup.token });
+    }
+    if (!st.usable) throw new Error("No se pudo activar la app portable: " + JSON.stringify(st));
+    return { state: st.state, usable: st.usable, days: st.durationDays };
+  });
+
   await step("app portable carga la interfaz embebida", async () => {
     await page.locator(".hero-title").waitFor({ timeout: 30000 });
     const title = (await page.locator(".hero-title").innerText()).replace(/\s+/g, " ");
     const url = page.url();
     if (!/estudio de voz/i.test(title) || !url.startsWith("http://tauri.localhost")) throw new Error(`Interfaz inesperada: ${title} @ ${url}`);
+    const navText = await page.locator(".sidebar").innerText();
+    if (/github|sincronizaci/i.test(navText)) throw new Error("La navegacion portable aun menciona GitHub");
     return { title, url };
   });
 

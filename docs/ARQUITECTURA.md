@@ -1,81 +1,88 @@
-# Arquitectura de Par2 RVC
+# Arquitectura de Par2 RVC (1.0.0-beta.2)
+
+Par2 RVC es una aplicación de escritorio **Tauri 2** con interfaz **React 19 + TypeScript + Vite** y backend **Rust** (edición 2021). El procesamiento pesado (RVC, HuBERT, AstraF0, FAISS, Piper) se ejecuta en un runtime Python 3.12 aislado dentro de `engines/runtime`; la aplicación no simula ninguna etapa.
+
+**Desarrollado por: andrespar2**
 
 ## Visión general
 
-Par2 RVC es una aplicación de escritorio **Tauri 2** con interfaz **React 19 + TypeScript + Vite** y backend **Rust** (edición 2021). Rust es el núcleo: gestiona la interfaz, la base de datos SQLite, el almacenamiento, el audio (CPAL + Rubato), el control de entrenamientos, la conversión, el TTS, la cola de sincronización con GitHub y la seguridad. La IA se delega en un **motor Python aislado** que integra RVC WebUI real y Piper.
-
 ```
-┌──────────────────────────── Interfaz React/TS (WebView2) ───────────────────────────┐
-│ Inicio · Entrenamiento · Biblioteca · Tiempo real · Conversión · TTS · Grabaciones  │
-│ Historial · GitHub · Configuración        (invoke + eventos Tauri)                  │
-└───────────────────────────────────────┬─────────────────────────────────────────────┘
-                                        │ comandos Tauri / eventos
-┌───────────────────────────────────────▼─────────────────────────────────────────────┐
-│                              Backend Rust (src-tauri)                               │
-│  AppState: Storage · SQLite(WAL) · Settings · EnginePaths · Training · Realtime ·   │
-│            SyncManager                                                              │
-│  ┌────────────┬──────────────┬───────────────┬──────────────┬─────────────────────┐ │
-│  │ audio.rs   │ training.rs  │ convert.rs    │ realtime.rs  │ sync.rs             │ │
-│  │ cpal,      │ procesos +   │ CLI RVC +     │ cpal + rubato│ cola persistente +  │ │
-│  │ ffmpeg,    │ eventos +    │ ffmpeg +      │ + TCP worker │ API GitHub +        │ │
-│  │ ondas      │ exportación  │ metadatos IA  │ + grabación  │ Releases + manifest │ │
-│  └─────┬──────┴──────┬───────┴───────┬───────┴──────┬───────┴──────────┬──────────┘ │
-│        │             │               │              │                  │            │
-└────────┼─────────────┼───────────────┼──────────────┼──────────────────┼────────────┘
-         │             │               │              │ TCP loopback     │ HTTPS
-         ▼             ▼               ▼              ▼                  ▼
-   ffmpeg/ffprobe   training_worker  offline_convert  realtime_worker   api.github.com
-   (bin del motor)  (orquesta RVC)   (CLI RVC)        (RVC streaming)   uploads.github.com
-                         │               │              │
-                         └───────────────┴──────────────┴──► RVC WebUI + PyTorch + FAISS
-                                                              (engines/rvc, runtime Python 3.12)
-   TTS: Windows SAPI (powershell System.Speech) y Piper 1.9 (piper-tts en el runtime)
+┌──────────────────────────── Interfaz (React + TypeScript) ───────────────────────────┐
+│ Inicio · Entrenamiento · Biblioteca · Tiempo real · Conversión · Texto a voz ·       │
+│ Grabaciones · Historial · Configuración · [Gate de activación] · [Panel admin oculto]│
+└───────────────────────────────────┬──────────────────────────────────────────────────┘
+                                    │ invoke + eventos Tauri
+┌───────────────────────────────────▼──────────────────────────────────────────────────┐
+│ Backend Rust (src-tauri/src)                                                         │
+│  commands/*  →  state::AppState { storage, db, settings, engine, realtime, training,  │
+│                                   security }                                         │
+│  Servicios: engine.rs · audio.rs · convert.rs · realtime.rs · tts.rs · training.rs    │
+│             process.rs (gestor central) · security.rs (admin + activación)            │
+│             db.rs / rows.rs / models.rs / storage.rs                                  │
+└───────┬───────────────────────┬───────────────────────┬──────────────────────────────┘
+        │ SQLite WAL            │ archivos locales      │ procesos registrados (timeouts,
+        ▼                       ▼                       ▼ stdout/stderr, kill-tree sysinfo)
+  par2rvc.db + backups     models/ datasets/       Python (RVC, workers, Piper) · ffmpeg/
+  (migraciones v1→v5)      recordings/ tts/ ...    ffprobe · PowerShell solo SAPI
+                                                         │
+                                                         ▼
+                                               engines/rvc + engines/worker
 ```
 
-## Decisiones de diseño
+## Backend Rust
 
-### Híbrido Rust + Python
-Reimplementar RVC en Rust comprometería la compatibilidad con pesos, HuBERT, AstraF0, FAISS y el ecosistema PyTorch. Se integra RVC WebUI (commit `918fd76`) mediante procesos controlados con protocolos explícitos:
+- **`lib.rs`**: inicializa Tauri, abre el almacén (bootstrap o `%LOCALAPPDATA%\Par2RVC\data`), ejecuta migraciones, recupera trabajos interrumpidos, crea `AppState` y registra los comandos. Al salir (`RunEvent::Exit`) detiene tiempo real/entrenamiento y llama a `process::manager().shutdown_all()`.
+- **`state.rs`**: `AppState` con `storage`, `db`, `settings`, `engine` (`EnginePaths`), `engine_probe`, `realtime`, `training`, `security` (`Arc<SecurityService>`) y `handle` de Tauri.
+- **`process.rs`**: gestor central de procesos. Registra id, nombre, propósito, PID, estado (`pending|starting|running|paused|finishing|finished|error`), fechas, código de salida y error. `run_command` captura stdout/stderr en hilos, aplica timeout y mata el árbol al agotarse; `spawn_child` para procesos de larga duración (entrenamiento y tiempo real). Los árboles se terminan con `sysinfo` (hijos primero), **sin `taskkill.exe`**. `shutdown_all` limpia los procesos activos al cerrar.
+- **`engine.rs`**: descubre el motor (`PAR2RVC_ENGINE_DIR`, junto al ejecutable, `resources/engines`, cwd, `CARGO_MANIFEST_DIR/../engines`), prepara el entorno Python (`PYTHONUTF8`, `PYTHONUNBUFFERED`, modo offline de HuggingFace/Transformers, PATH con ffmpeg/ffprobe/Piper) y expone la sonda y la validación de modelos con timeout. La sonda inicial no inicializa DirectML; el refresco manual sí (`PAR2RVC_PROBE_DIRECTML=1`).
+- **`audio.rs`**: enumeración de dispositivos CPAL, `ffprobe` (30 s), forma de onda con `ffmpeg` (120 s), codificación/normalización con `ffmpeg` (600 s), escritura WAV atómica.
+- **`convert.rs`**: validación de parámetros, verificación SHA-256 del modelo/índice, inferencia RVC por archivo (`offline_convert.py`, timeout 1800 s), codificación final y registro en SQLite.
+- **`tts.rs`**: voces Piper (archivos ONNX) y voces SAPI (PowerShell con `-NoProfile -NonInteractive`, timeout 30 s, resultado en caché); síntesis SAPI (timeout 120 s) o Piper (`python -m piper`, texto por stdin, timeout 180 s); RVC opcional y codificación final.
+- **`realtime.rs`**: `realtime_worker.py` registrado en `process.rs`; protocolo TCP local con tramas `[tipo u8][longitud u32 LE]`; hilos de captura, relay, alimentación y estadísticas con banderas de parada; `stop` envía `stop`, espera de forma acotada, termina el árbol si hace falta y une los hilos.
+- **`training.rs`**: valida la petición, crea `job-config.json`, inserta el trabajo y lanza `training_worker.py` registrado en `process.rs` (stdin abierto para `pause`/`resume`/`cancel`). Parsea `PAR2_EVENT`, mantiene pérdidas, epoch, ETA, fases (`phases_json`) y progreso general con pesos por etapa (máximo 0.99 durante la ejecución; 1.0 solo al completar y exportar). Al cancelar, un hilo de respaldo acotado (máx. ~12 s) termina el árbol con `process.rs`. `recover_interrupted_jobs` marca trabajos activos como `interrupted` al reiniciar.
+- **`security.rs`**: administración local y activación offline (ver abajo).
+- **`storage.rs` / `db.rs` / `rows.rs` / `models.rs`**: rutas del almacén, escrituras atómicas, SQLite WAL con migraciones v1→v5 (`phases_json` en v5) y DTOs serde camelCase. Las tablas históricas `sync_queue`/`sync_history` se conservan sin uso para no romper bases de versiones anteriores.
+- **`commands/`**: comandos Tauri por área (`system`, `library`, `training`, `conversion`, `realtime`, `tts`, `recordings`, `admin`). Los comandos protegidos comprueban `state.security.require_active()`: importar/exportar modelos, importar datasets, iniciar/reanudar entrenamiento, convertir, iniciar tiempo real, generar TTS, guardar configuración y migrar almacenamiento.
 
-- **Entrenamiento**: `engines/worker/training_worker.py` orquesta los módulos oficiales `train.preprocess`, `train.dataset.extract_f0`, `train.dataset.extract_hubert_feature`, `train.train` y `train.train_index`. Rust lanza el worker, lee eventos `PAR2_EVENT {json}` por stdout, escribe el registro y actualiza SQLite. Los comandos `pause`, `resume` y `cancel` viajan por stdin; la pausa suspende el árbol de entrenamiento con `NtSuspendProcess` y la cancelación usa `taskkill /T /F` tras pedir cierre seguro.
-- **Conversión offline**: `engines/worker/offline_convert.py` envuelve el CLI oficial `infer/cli.py`. Modos: `auto` (CUDA si existe; si no, bloquea DirectML y usa CPU), `cpu` (oculta CUDA con `CUDA_VISIBLE_DEVICES=""` y bloquea DirectML) y `gpu` (permite DirectML experimental si no hay CUDA). Rust ejecuta un proceso por archivo, muestra progreso por lotes y codifica la salida con ffmpeg añadiendo metadatos de IA.
-- **Tiempo real**: `engines/worker/realtime_worker.py` escucha en un puerto TCP local efímero (anunciado por stdout con `PAR2_TCP_PORT`) y habla un protocolo binario `[tipo u8][longitud u32 LE][payload]`: 1 = JSON de control/estado, 2 = PCM f32 de entrada a 16 kHz, 3 = PCM f32 convertido a la frecuencia del modelo. Implementa el algoritmo streaming de RVC (HuBERT, AstraF0, índice FAISS, sintetizador, crossfade SOLA) añadiendo la protección de consonantes de `Pipeline.vc` y remuestreo por formante. La selección de dispositivo sigue la misma regla: `auto` = CUDA válida o CPU; `cpu` = CPU; `gpu` = CUDA o DirectML experimental (error si no hay).
+## Workers Python (`engines/worker`)
 
-### Audio en tiempo real sin bloqueos
-- **Captura**: callbacks CPAL solo convierten a mono y escriben en un ring buffer lock-free (`rtrb`); si se llena, incrementan `overruns`.
-- **Relay**: un hilo consume el ring, remuestrea con Rubato (`FftFixedIn`) de la frecuencia del micrófono a 16 kHz y envía bloques exactos al worker por TCP.
-- **Feeder**: recibe audio convertido, lo remuestrea con Rubato a la frecuencia de salida, aplica volumen, lo publica en otro ring buffer y, si se pidió, escribe un WAV con `hound` en un archivo `.part.wav` que se renombra al finalizar.
-- **Reproducción**: el callback CPAL solo lee del ring buffer y rellena canales; los underruns se cuentan solo tras el primer bloque convertido.
-- **Latencia**: se muestra la estimación `contexto extra + bloque + crossfade + inferencia (media móvil) + cola del ring`. No se promete una latencia que el hardware no pueda sostener.
-- **Dispositivos**: si un dispositivo desaparece o falla, CPAL informa el error, se emite `realtime://error` y la sesión se detiene de forma segura. Los dispositivos virtuales (VB-CABLE, VoiceMeeter, etc.) se detectan por nombre y se marcan como virtuales; el audio se envía a la salida elegida, sin instalar controladores.
+- **`probe.py`**: sonda de capacidades; imprime `PAR2_JSON {...}`. DirectML solo se prueba si `PAR2RVC_PROBE_DIRECTML=1`.
+- **`inspect_model.py`**: valida `.pth` e índice con PyTorch/FAISS e imprime `PAR2_JSON`.
+- **`training_worker.py`**: orquesta `train.preprocess`, `train.dataset.extract_f0`, `train.dataset.extract_hubert_feature`, preparación de `filelist.txt`/`config.json`, `train.train`, exportación de respaldo, `train.train_index` y verificación. Emite `PAR2_EVENT {json}` por stdout. Control por stdin (`pause`, `resume`, `cancel`); la pausa usa `NtSuspendProcess`/`NtResumeProcess`; cada etapa se asigna a un Job Object de Windows con `KILL_ON_JOB_CLOSE` y al cancelar se llama a `TerminateJobObject` (sin `taskkill`). Procesa los eventos `PAR2_PROGRESS` del motor y emite `progress` con época, batch, total de batches, pérdidas, ETA real y checkpoint.
+- **`offline_convert.py`**: envoltorio del CLI oficial de inferencia RVC (`infer/cli.py`) con selección de dispositivo (auto: CUDA si existe, si no CPU; cpu; gpu con DirectML experimental).
+- **`realtime_worker.py`**: servidor TCP local que carga el modelo y convierte bloques de audio en streaming.
+- **`sapi_tts.ps1` / `list_sapi_voices.ps1`**: único uso de PowerShell (Windows SAPI), siempre con entrada local, `-NonInteractive` y bajo timeout desde Rust.
 
-### Persistencia y recuperación
-- SQLite en modo WAL con `PRAGMA user_version` y migraciones incrementales (v1 esquema base, v2 etapa de entrenamiento y modelo activo, v3 índices, v4 estado del personaje). Las operaciones importantes usan transacciones implícitas de SQLite.
-- Escrituras de archivos atómicas: temporal en el mismo directorio + `sync_all` + renombrado. Los ZIP y exportaciones también.
-- Cada archivo de modelo guarda SHA-256 (modelo e índice) y tamaño; antes de usarlo se recalcula y compara. Si no coincide, se marca `corrupt` y se rechaza.
-- Al iniciar: copia de seguridad de la base (se conservan 5), los trabajos `preparing/running/paused` pasan a `interrupted` y los trabajos de sincronización `running` vuelven a `pending`. Los entrenamientos se pueden reanudar desde el último checkpoint.
-- El almacenamiento se puede migrar: checkpoint WAL, copia completa (sin `tmp/` ni `logs/`) a la nueva carpeta, apertura y migración de la base allí, actualización de `bootstrap.json` y cambio de estado. La carpeta anterior se conserva.
+## Motor RVC (`engines/rvc`)
 
-### Entrenamiento RVC
-- El dataset se normaliza en Rust con ffmpeg (mono, 44.1 kHz, PCM 16 bits, loudnorm -18 LUFS) y se rechazan archivos ilegibles, demasiado cortos (<1,5 s) o excesivamente largos.
-- El worker replica la preparación de la WebUI: `filelist.txt` con rutas de `0_gt_wavs`, `3_feature768`, `2a_f0`, `2b-f0nsf`, dos muestras de silencio oficiales por época y `config.json` (para 40 kHz se usa `configs/v1/40k.json` como hace la WebUI; para 48 kHz `configs/v2/48k.json`).
-- Pesos preentrenados v2 con pitch: `assets/pretrained_v2/f0G40k.pth` / `f0D40k.pth` (o 48k). Extracción de pitch con AstraF0; características con HuBERT (768 dimensiones, v2).
-- Progreso: el worker traduce líneas del entrenamiento (`====> Época: N`, líneas de pérdidas, porcentajes) a eventos con época, pérdidas, tiempo transcurrido y ETA; Rust pondera las etapas (preprocesado 5 %, pitch 12 %, HuBERT 17 %, preparación 2 %, entrenamiento 55 %, índice 7 %, verificación 2 %).
-- Exportación: copia el `.pth` de inferencia y el `.index` añadido a `models/<id>/`, valida con `inspect_model.py` (PyTorch + FAISS), calcula SHA-256, guarda checkpoints G/D y metadatos en `training/<job>/checkpoints`, crea el personaje/modelo y registra la actividad. Si el entrenamiento ya estaba completo y RVC no regeneró el modelo pequeño, el worker lo reconstruye desde el último `G_*.pth` con la misma configuración de `savee`.
-- Límite del motor: 1–1200 épocas por ejecución. La interfaz no impone `max`; el backend y el worker validan.
+RVC WebUI en el commit `918fd76` (MIT) con parches mínimos propios. En `train/train.py` se añadió telemetría `PAR2_PROGRESS {json}` por stdout (sin cambiar el algoritmo): `resume`, `already_trained`, `epoch_start`, `batch` (pérdidas reales), `epoch_end`, `checkpoint` y `complete`. Antes del `os._exit(0)` final se vacían stdout/stderr. El resto del motor conserva el comportamiento original.
 
-### TTS en dos etapas
-1. Motor TTS local: Windows SAPI (voces instaladas, `System.Speech`) o Piper 1.9 (ONNX, `piper-tts`).
-2. Conversión opcional con RVC (`offline_convert.py`) y codificación final con metadatos de IA. Se guardan texto, voz base (`base.wav`), audio convertido y una exportación JSON para sincronización. Si no hay motor TTS, la UI lo muestra como dependencia pendiente y no permite generar.
+## Progreso de entrenamiento
 
-### Sincronización GitHub
-- Cola `sync_queue` persistente con deduplicación por `remote_path` y omisión si el mismo SHA-256 ya está `done`.
-- Un único trabajador (`tokio::sync::Mutex::try_lock` + `Notify`) procesa en orden de `id`; nunca hay dos publicaciones simultáneas.
-- Archivos ≤ umbral (20 MB por defecto): API de contenidos (`PUT /contents/...`) con verificación del blob SHA-1 de Git y del SHA-256 local; archivos mayores: recurso de un release pre-release (`uploads.github.com`), con nombre content-addressed `<sha256_12>-<archivo>` y verificación de tamaño; después se actualiza `par2rvc/manifest.json` con SHA-256, tamaño y ubicación.
-- Errores: clasificación reintentable (red, 5xx, 408, 429, rate limit) con espera progresiva 5 s·2^(n-1) hasta 1 h, máximo 6 intentos; errores permanentes (401, 403 no-límite, 422, archivo local modificado) pasan a `failed` y permiten reintento manual. La cola se detiene ante un error reintentable para no saturar la API.
-- Credenciales: `keyring` (Administrador de credenciales de Windows), con alternativas `gh auth token` y Git Credential Manager (`git credential fill`, sin interacción). El token nunca se devuelve al frontend ni se guarda en SQLite; las exportaciones excluyen credenciales, rutas locales y dispositivos.
+1. `train.py` emite eventos reales por stdout.
+2. `training_worker.py` los convierte en `PAR2_EVENT` de tipo `progress` con fracción de entrenamiento `((época-1)+batch/total_batches)/épocas`, ETA calculado solo si hay avance real (≥2 %) y tiempo transcurrido.
+3. Rust mapea cada etapa a un tramo del progreso general y actualiza `phases_json`:
+   `preprocess` 0–5 %, `pitch` 5–16 %, `hubert` 16–34 %, `prepare` 34–36 %, `train` 36–90 %, `export` 90–92 %, `index` 92–97 %, `verify` 97–99 %. Al finalizar la exportación validada se marca 100 % y todas las fases `done`.
+4. La interfaz muestra porcentaje, época actual/total, pérdidas, tiempo transcurrido, ETA y una tarjeta por fase. Mientras el trabajo está activo nunca se muestra 100 %; el porcentaje usa `floor` y tope 99 %.
 
-### Seguridad y uso responsable
-- Confirmación obligatoria de derechos/consentimiento al importar datasets.
-- Metadatos `comment=Generado o modificado con IA por Par2 RVC`, `artist=Par2 RVC`, `encoded_by=Par2 RVC` en WAV/MP3/FLAC generados, además de la marca visual `IA` y el campo `ai_generated` en base de datos.
-- CSP desactivada solo porque la app es local y sirve recursos embebidos; el protocolo de assets está limitado por alcance. No hay telemetría ni red saliente salvo GitHub cuando el usuario lo activa.
+## Seguridad y activación offline
+
+- **Archivos:** `%LOCALAPPDATA%\Par2RVC\security\{admin.dat,activation.dat,anchor.dat}` (fuera del almacén de usuario y del repositorio). En pruebas puede usarse `PAR2RVC_SECURITY_DIR`.
+- **`admin.dat`:** usuario, hash Argon2id (64 MiB, t=3, p=1, sal aleatoria), fechas, contador de fallos y bloqueo. Cifrado con DPAPI (`CryptProtectData`/`CryptUnprotectData` con entropy fija de la app).
+- **`activation.dat`:** revisión, activo, fechas de activación/vencimiento, duración, revocación. Cifrado con DPAPI.
+- **`anchor.dat`:** revisión máxima y `max_seen_utc` (se actualiza como mucho cada 60 s), fecha de vencimiento. Cifrado con DPAPI.
+- **Estados:** `unactivated` (sin archivos), `active`, `expired`, `inactive` (desactivada), `corrupt` (archivo dañado, falta de un archivo con el otro presente, revisión de activación menor que la del ancla, vencimiento inválido) y `clock_rollback` (`now + 300 s < max_seen_utc`). Cualquier reparación o renovación exige sesión de administrador y crea una revisión nueva.
+- **Sesiones:** token aleatorio en memoria, TTL deslizante de 30 minutos; no se persiste. Bloqueo tras 5 fallos durante 300 s (persistido en `admin.dat`).
+- **Límite honesto:** al ser 100 % offline, no existe protección inviolable frente a un atacante con control del ejecutable, del reloj del sistema o de la cuenta de Windows. DPAPI liga los datos al usuario de Windows: copiarlos a otro usuario los invalida y se tratan como `corrupt`.
+
+## Almacenamiento
+
+- Raíz configurable; por defecto `%LOCALAPPDATA%\Par2RVC\data`. El bootstrap (`%APPDATA%\Par2RVC\bootstrap.json`) solo se escribe al migrar la carpeta.
+- `par2rvc.db` (SQLite WAL, `busy_timeout` 5 s, claves foráneas), `models/`, `datasets/`, `recordings/`, `outputs/`, `tts/`, `training/`, `avatars/`, `backups/` (5 copias), `logs/`, `tmp/`, `exports/` y tablas históricas sin uso de sincronización.
+- Escrituras atómicas (temporal + `sync_all` + renombrado). Migración de almacenamiento con checkpoint WAL y verificación de la base destino.
+
+## Git y releases (fuera de la aplicación)
+
+GitHub se usa solo para el repositorio (`andrespar2/Par2-RVC`) y las publicaciones. `tools/uploader` (crate Rust separado con `reqwest`) sube los recursos del release; `scripts/publish_release.ps1` lo compila y lo invoca. El binario de la aplicación no incluye cliente GitHub, tokens ni workers de sincronización.
+
+**Desarrollado por: andrespar2**

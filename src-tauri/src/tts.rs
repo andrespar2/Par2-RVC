@@ -2,16 +2,23 @@ use crate::audio::{encode_output, probe_audio};
 use crate::convert::{load_and_verify_model, run_rvc_cli, ConversionParams};
 use crate::error::{AppError, AppResult};
 use crate::models::TtsItem;
+use crate::process;
 use crate::rows::get_tts_item;
 use crate::state::AppState;
 use crate::storage::{atomic_write, clean_path, now_iso, safe_file_name, slugify};
+use once_cell::sync::OnceCell;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// Cache de voces SAPI: consultar PowerShell en cada carga de la pagina TTS era lento y
+/// generaba procesos repetidos innecesarios.
+static SAPI_VOICES_CACHE: OnceCell<Mutex<Option<Vec<TtsVoice>>>> = OnceCell::new();
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -73,23 +80,39 @@ fn default_format() -> String {
     "wav".into()
 }
 
-fn sapi_voices(engine: &crate::engine::EnginePaths) -> Vec<TtsVoice> {
+/// Consulta las voces SAPI con PowerShell (unico uso imprescindible de PowerShell en TTS).
+/// Devuelve `None` si el script no existe, falla o agota el tiempo (para no cachear un error).
+fn fetch_sapi_voices(engine: &crate::engine::EnginePaths) -> Option<Vec<TtsVoice>> {
     let script = engine.worker_dir.join("list_sapi_voices.ps1");
     if !script.is_file() {
-        return Vec::new();
+        return None;
     }
     let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ])
+    .arg(&script);
     engine.apply_env(&mut cmd);
-    let out = match cmd.output() {
-        Ok(o) if o.status.success() => o,
-        _ => return Vec::new(),
-    };
+    let out = process::manager()
+        .run_command(
+            "powershell-sapi-voices",
+            "Listar voces de Windows SAPI",
+            &mut cmd,
+            None,
+            Duration::from_secs(30),
+        )
+        .ok()?;
+    if !out.success {
+        return None;
+    }
     let text = String::from_utf8_lossy(&out.stdout);
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
     let parsed: Value = serde_json::from_str(trimmed).unwrap_or(Value::Null);
     let items: Vec<Value> = match parsed {
@@ -97,41 +120,57 @@ fn sapi_voices(engine: &crate::engine::EnginePaths) -> Vec<TtsVoice> {
         Value::Object(_) => vec![parsed],
         _ => Vec::new(),
     };
-    items
-        .into_iter()
-        .filter_map(|v| {
-            let name = v.get("name")?.as_str()?.to_string();
-            let culture = v
-                .get("culture")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            let language = v
-                .get("language")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            let gender = v
-                .get("gender")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            Some(TtsVoice {
-                id: name.clone(),
-                name: format!("{name} ({culture})"),
-                engine: "sapi".into(),
-                language: if language.is_empty() {
-                    culture.chars().take(2).collect()
-                } else {
-                    language
-                },
-                culture: culture.clone(),
-                gender,
-                description: "Windows SAPI · voz local del sistema".into(),
-                available: true,
+    Some(
+        items
+            .into_iter()
+            .filter_map(|v| {
+                let name = v.get("name")?.as_str()?.to_string();
+                let culture = v
+                    .get("culture")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let language = v
+                    .get("language")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let gender = v
+                    .get("gender")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                Some(TtsVoice {
+                    id: name.clone(),
+                    name: format!("{name} ({culture})"),
+                    engine: "sapi".into(),
+                    language: if language.is_empty() {
+                        culture.chars().take(2).collect()
+                    } else {
+                        language
+                    },
+                    culture: culture.clone(),
+                    gender,
+                    description: "Windows SAPI · voz local del sistema".into(),
+                    available: true,
+                })
             })
-        })
-        .collect()
+            .collect(),
+    )
+}
+
+fn sapi_voices(engine: &crate::engine::EnginePaths) -> Vec<TtsVoice> {
+    let cell = SAPI_VOICES_CACHE.get_or_init(|| Mutex::new(None));
+    if let Some(cached) = cell.lock().as_ref() {
+        return cached.clone();
+    }
+    match fetch_sapi_voices(engine) {
+        Some(voices) => {
+            *cell.lock() = Some(voices.clone());
+            voices
+        }
+        None => Vec::new(),
+    }
 }
 
 fn piper_voices(engine: &crate::engine::EnginePaths) -> Vec<TtsVoice> {
@@ -266,26 +305,39 @@ fn run_sapi(
         ));
     }
     let mut cmd = Command::new("powershell.exe");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .arg("-TextFile")
-        .arg(text_file)
-        .arg("-Voice")
-        .arg(voice)
-        .arg("-Rate")
-        .arg(format!("{rate:.3}"))
-        .arg("-Output")
-        .arg(out_wav);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+    ])
+    .arg(&script)
+    .arg("-TextFile")
+    .arg(text_file)
+    .arg("-Voice")
+    .arg(voice)
+    .arg("-Rate")
+    .arg(format!("{rate:.3}"))
+    .arg("-Output")
+    .arg(out_wav);
     engine.apply_env(&mut cmd);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let out = cmd
-        .output()
+    let out = process::manager()
+        .run_command(
+            "powershell-sapi-tts",
+            "Sintesis de voz Windows SAPI",
+            &mut cmd,
+            None,
+            Duration::from_secs(120),
+        )
         .map_err(|e| AppError::Message(format!("No se pudo ejecutar Windows SAPI: {e}")))?;
-    if !out.status.success() {
+    if out.timed_out {
+        return Err(AppError::Message(
+            "El motor TTS de Windows (SAPI) supero el tiempo maximo de espera (120 s) y se detuvo."
+                .into(),
+        ));
+    }
+    if !out.success {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
         let detail: Vec<&str> = stderr
@@ -344,36 +396,29 @@ fn run_piper(
         .arg("--length-scale")
         .arg(format!("{length_scale:.3}"))
         .arg("--sentence-silence")
-        .arg("0.15")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .arg("0.15");
     engine.apply_env(&mut cmd);
-    // apply_env fija stdin nulo por defecto; Piper necesita leer el texto por stdin.
-    cmd.stdin(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd
-        .spawn()
+    // Piper lee UTF-8 por stdin; una frase por linea. run_command lo envia y cierra stdin.
+    let payload = format!("{}\n", text.trim());
+    let out = process::manager()
+        .run_command(
+            "python-piper-tts",
+            "Sintesis de voz Piper",
+            &mut cmd,
+            Some(payload.as_bytes()),
+            Duration::from_secs(180),
+        )
         .map_err(|e| AppError::Message(format!("No se pudo ejecutar Piper: {e}")))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        // Piper lee UTF-8 por stdin; una frase por linea.
-        let payload = format!("{}\n", text.trim());
-        stdin
-            .write_all(payload.as_bytes())
-            .map_err(|e| AppError::Message(format!("No se pudo enviar el texto a Piper: {e}")))?;
+    if out.timed_out {
+        return Err(AppError::Message(
+            "Piper supero el tiempo maximo de espera (180 s) y se detuvo.".into(),
+        ));
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| AppError::Message(format!("Error esperando a Piper: {e}")))?;
-    if !out.status.success() {
+    if !out.success {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(AppError::Message(format!(
             "Piper fallo (codigo {}): {}",
-            out.status.code().unwrap_or(-1),
+            out.status_code.unwrap_or(-1),
             stderr
                 .lines()
                 .rev()
@@ -586,8 +631,7 @@ pub fn generate_blocking(state: &Arc<AppState>, input: TtsGenerateInput) -> AppR
             ),
             "success",
         );
-        let _ = crate::sync::enqueue_for_text(state, &item_id);
-        let _ = crate::sync::enqueue_for_recording(state, &rec_id);
+        let _ = &rec_id;
         let conn = db.lock();
         get_tts_item(&conn, &item_id)?
             .ok_or_else(|| AppError::Message("No se pudo recuperar el elemento TTS.".into()))

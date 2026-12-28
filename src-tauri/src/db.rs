@@ -87,7 +87,7 @@ mod tests {
             let version: i64 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 4);
+            assert_eq!(version, 5);
             let has_status: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM pragma_table_info('characters') WHERE name='status'",
@@ -116,6 +116,14 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(has_stage, 1);
+            let has_phases: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('training_jobs') WHERE name='phases_json'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(has_phases, 1);
         }
         db.set_setting("clave", "valor").unwrap();
         assert_eq!(db.get_setting("clave").unwrap().as_deref(), Some("valor"));
@@ -350,6 +358,19 @@ ALTER TABLE characters ADD COLUMN status TEXT NOT NULL DEFAULT 'ready';
 "#,
         )?;
         tx.pragma_update(None, "user_version", 4)?;
+        tx.commit()?;
+        version = 4;
+        let _ = version;
+    }
+    if version < 5 {
+        // v5: fases del entrenamiento con estado y avance reales (preprocess, pitch, hubert, train...).
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            r#"
+ALTER TABLE training_jobs ADD COLUMN phases_json TEXT NOT NULL DEFAULT '[]';
+"#,
+        )?;
+        tx.pragma_update(None, "user_version", 5)?;
         tx.commit()?;
     }
     Ok(())

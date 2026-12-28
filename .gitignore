@@ -6,6 +6,7 @@ dist/
 
 # Rust / Tauri
 src-tauri/target/
+tools/uploader/target/
 src-tauri/gen/schemas/
 **/*.rs.bk
 
