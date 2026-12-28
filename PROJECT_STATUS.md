@@ -101,7 +101,10 @@
   2. Motor descubierto en `…\Par2-RVC-Portable-1.0.0\engines`; `python_executable` dentro de la carpeta portable; `ok=true`, `missing_assets=[]`, PyTorch 2.4.1+cpu, dispositivo CPU (DirectML disponible solo como modo experimental).
   3. TTS Piper local desde el runtime portable: `voz_tts.wav` de 3,0 s y 265.380 bytes en 6,4 s.
   4. `inspect_model` + inferencia RVC reales: modelo importado y validado en 20 s; conversión de `piper-test.wav` (3,2 s) a WAV de 2,62 s y 231.248 bytes en 183 s (CPU, runtime portable recién extraído); salida en el almacenamiento del usuario.
-- **Publicación GitHub:** release **v1.0.0** en https://github.com/andrespar2/Par2-RVC/releases/tag/v1.0.0 con los recursos `Par2-RVC-Portable-1.0.0.zip` y `SHA256SUMS.txt`. La descarga se comprobó por HTTP (`HEAD` 200) y el recurso quedó en estado `uploaded`. El detalle del hash y del tamaño final está en `release/SHA256SUMS.txt` y en las notas del release.
+- **Publicación GitHub:** release **v1.0.0** publicado (2026-12-28T04:10:53Z) en https://github.com/andrespar2/Par2-RVC/releases/tag/v1.0.0, etiqueta `v1.0.0` en el commit `f0219da`, con los recursos:
+  - `Par2-RVC-Portable-1.0.0.zip` — **1.278.597.380 bytes**, id `956227169`, estado `uploaded`, URL: https://github.com/andrespar2/Par2-RVC/releases/download/v1.0.0/Par2-RVC-Portable-1.0.0.zip
+  - `SHA256SUMS.txt` — 95 bytes, id `956264412`, estado `uploaded`.
+- **SHA-256:** `c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099`. Coincide con `SHA256SUMS.txt` (descargado y comparado), con el hash local y con el **digest calculado por GitHub** (`sha256:c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099`). La descarga del ZIP responde `HTTP 200` con `Content-Length: 1278597380`.
 
 ## 6. Próximos pasos recomendados
 

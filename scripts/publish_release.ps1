@@ -3,7 +3,7 @@
 # Token: variable de entorno PAR2RVC_SYNC_TOKEN o credenciales de Git para github.com (nunca se imprime).
 param(
     [Parameter(Mandatory = $true)][string]$Version,
-    [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
+    [string]$Root = "",
     [string]$Owner = "andrespar2",
     [string]$Repo = "Par2-RVC",
     [string]$Target = "main",
@@ -12,6 +12,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+if ([string]::IsNullOrWhiteSpace($Root)) { $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path }
 $name = "Par2-RVC-Portable-$Version"
 $releaseDir = Join-Path $Root "release"
 $zip = Join-Path $releaseDir "$name.zip"
@@ -30,17 +31,28 @@ if ([string]::IsNullOrWhiteSpace($token)) { throw "No hay token de GitHub (PAR2R
 $headers = @{ Authorization = "Bearer $token"; "User-Agent" = "Par2RVC-Release"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
 $api = "https://api.github.com/repos/$Owner/$Repo"
 
-# No sobrescribir una version ya publicada
+# No sobrescribir una version ya publicada. Si el release existe pero quedo VACIO
+# (por un fallo de subida en una ejecucion anterior), se reutiliza para completar la subida.
+$existingRelease = $null
 try {
-    $existing = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers -Method Get
-    throw "La version $tag ya existe en GitHub Releases (id $($existing.id)). Incrementa la version; no se sobrescribe."
+    $existingRelease = Invoke-RestMethod -Uri "$api/releases/tags/$tag" -Headers $headers -Method Get
 } catch {
     $status = $_.Exception.Response.StatusCode.value__
     if ($status -ne 404) { throw }
 }
+if ($existingRelease) {
+    if (@($existingRelease.assets).Count -gt 0) {
+        throw "La version $tag ya existe en GitHub Releases con recursos publicados (id $($existingRelease.id)). No se sobrescribe; incrementa la version."
+    }
+    Write-Host "[i] Release $tag existente pero vacio (id $($existingRelease.id)): se completara la subida."
+}
 
 $notes = ""
-if (-not [string]::IsNullOrWhiteSpace($NotesFile) -and (Test-Path $NotesFile)) { $notes = Get-Content $NotesFile -Raw -Encoding UTF8 }
+if (-not [string]::IsNullOrWhiteSpace($NotesFile) -and (Test-Path $NotesFile)) {
+    # ReadAllText devuelve una cadena primitiva; Get-Content -Raw en PowerShell 5 puede
+    # serializarse como {"value": ...} con ConvertTo-Json.
+    $notes = [System.IO.File]::ReadAllText($NotesFile, [System.Text.Encoding]::UTF8)
+}
 if ([string]::IsNullOrWhiteSpace($notes)) { $notes = "Par2 RVC $Version. Paquete portable para Windows 10/11 x64. Consulta README.md y PROJECT_STATUS.md." }
 
 # Crear/empujar la etiqueta si no existe
@@ -54,21 +66,38 @@ if ($LASTEXITCODE -ne 0) {
 }
 Pop-Location
 
-$body = @{ tag_name = $tag; target_commitish = $Target; name = "Par2 RVC $Version"; body = $notes; draft = $false; prerelease = [bool]$Prerelease } | ConvertTo-Json -Depth 5
-$release = Invoke-RestMethod -Uri "$api/releases" -Headers $headers -Method Post -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
-Write-Host "[ok] Release creado: $($release.html_url) (id $($release.id))"
+if ($existingRelease) {
+    $release = $existingRelease
+} else {
+    $body = @{ tag_name = $tag; target_commitish = $Target; name = "Par2 RVC $Version"; body = $notes; draft = $false; prerelease = [bool]$Prerelease } | ConvertTo-Json -Depth 5
+    $release = Invoke-RestMethod -Uri "$api/releases" -Headers $headers -Method Post -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
+    Write-Host "[ok] Release creado: $($release.html_url) (id $($release.id))"
+}
 
 function Send-Asset {
     param([long]$ReleaseId, [string]$FilePath, [string]$ContentType)
     $fileName = [IO.Path]::GetFileName($FilePath)
     $size = (Get-Item $FilePath).Length
-    $uploadUrl = "https://uploads.github.com/repos/$Owner/$Repo/releases/$ReleaseId/assets?name=$([uri]::EscapeDataString($fileName))"
     Write-Host ("[>] Subiendo {0} ({1:N1} MB)..." -f $fileName, ($size / 1MB))
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    $resp = & curl.exe -sS --fail-with-body -X POST -H "Authorization: Bearer $token" -H "User-Agent: Par2RVC-Release" -H "Accept: application/vnd.github+json" -H "Content-Type: $ContentType" --data-binary "@$FilePath" $uploadUrl
-    if ($LASTEXITCODE -ne 0) { throw "Fallo la subida de $fileName (curl $LASTEXITCODE): $resp" }
-    $asset = $resp | ConvertFrom-Json
-    Write-Host ("[ok] {0} subido: {1:N1} MB en {2:N1} s (id {3})" -f $asset.name, ($asset.size / 1MB), $sw.Elapsed.TotalSeconds, $asset.id)
+    # Subida en streaming con Python (curl.exe en Windows falla con --data-binary en archivos > ~1 GB).
+    $uploader = Join-Path $Root "scripts\upload_release_asset.py"
+    $pyUpload = Join-Path $Root "engines\runtime\python\python.exe"
+    if (-not (Test-Path $pyUpload)) { $pyUpload = "python" }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $pyUpload
+    $psi.Arguments = "`"$uploader`" $Owner $Repo $ReleaseId `"$FilePath`" $ContentType"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables["PAR2RVC_SYNC_TOKEN"] = $token
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $stdout = $p.StandardOutput.ReadToEnd()
+    $stderrText = $p.StandardError.ReadToEnd()
+    $p.WaitForExit()
+    if ($stderrText) { Write-Host $stderrText.Trim() }
+    if ($p.ExitCode -ne 0) { throw "Fallo la subida de $fileName`: $stderrText" }
+    $asset = $stdout.Trim().Split("`n")[-1] | ConvertFrom-Json
+    Write-Host ("[ok] {0} subido: {1:N1} MB (id {2})" -f $asset.name, ($asset.size / 1MB), $asset.id)
     return $asset
 }
 

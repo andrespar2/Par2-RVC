@@ -125,4 +125,5 @@ Script: `tests/e2e/ui-smoke.mjs` (conecta por CDP al WebView2 de la app real; in
 
 - `scripts/build_portable.ps1 -Version 1.0.0 -SkipBuild -CompressionLevel 1`: **OK**. ZIP de 19.631 archivos (~1,22 GiB), extraído con `tar.exe` (139 s) en una carpeta temporal: 2.166 MB, `Par2-RVC.exe` 17,5 MB, motor y runtime presentes.
 - `tests/e2e/portable-check.mjs` sobre la app extraída, sin `PAR2RVC_ENGINE_DIR`: **4/4 pasos correctos** (`test-output/portable-results.json`): interfaz embebida, motor descubierto dentro de la carpeta portable (`ok=true`, `missing_assets=[]`), TTS Piper local (3,0 s, 265.380 bytes, 6,4 s), importación validada de modelo real (20 s) y conversión RVC (3,2 s → 2,62 s, 231.248 bytes, 183 s).
-- SHA-256 del ZIP en `release/SHA256SUMS.txt`; release **v1.0.0** publicado con el ZIP y `SHA256SUMS.txt`; descarga comprobada por HTTP. Ver `PROJECT_STATUS.md` §5 y las notas del release para el hash y tamaño finales.
+- ZIP final: 1.278.597.380 bytes, SHA-256 `c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099` (coincide con `release/SHA256SUMS.txt` y con el digest calculado por GitHub).
+- Release **v1.0.0** publicado en https://github.com/andrespar2/Par2-RVC/releases/tag/v1.0.0 con `Par2-RVC-Portable-1.0.0.zip` (estado `uploaded`, HTTP 200, `Content-Length` correcto) y `SHA256SUMS.txt`. Ver `PROJECT_STATUS.md` §5.
