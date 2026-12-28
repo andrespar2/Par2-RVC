@@ -2,7 +2,7 @@
 
 **Última actualización:** 2026-12-28 (UTC).
 
-**Versión en desarrollo:** `1.0.0-beta.2` (rama `fix/auditoria-beta2`).
+**Versión publicada (prerelease):** `1.0.0-beta.2` (tag `v1.0.0-beta.2` → `a00ac84`; rama integrada `fix/auditoria-beta2`).
 
 **Versión publicada de referencia:** `1.0.0` (etiqueta/release conservados; etiqueta `v1.0.0-beta.1` → `f0219da`).
 
@@ -31,7 +31,7 @@
 | Sonda del motor y DirectML diferido | Sí | **Sí** | Sonda inicial sin DirectML; refresco manual con DirectML; timeouts. |
 | SQLite WAL, migraciones v1→v5, backups | Sí | **Sí** | Migración v5 verificada en unitarias y sobre base real v4 de prueba. |
 | Empaquetado portable beta.2 | Sí | **Sí (5/5)** | ZIP + SHA256SUMS; prueba real extraída con motor, Piper y RVC (TEST_REPORT §7). |
-| Publicación GitHub prerelease beta.2 | Sí (script) | **Ver TEST_REPORT §8** | ZIP + SHA256SUMS; v1.0.0 intacto. |
+| Publicación GitHub prerelease beta.2 | Sí | **Verificado** | `v1.0.0-beta.2` id `501324575`, prerelease, ZIP 1 277 789 927 bytes SHA-256 `78b147ed79c050eade5eb6be7b2d806d6f4a3a2a76694fb4d3ac519dcb81f1ff` y `SHA256SUMS.txt` en estado `uploaded`; v1.0.0 intacto. |
 | CUDA / DirectML físico / VB-CABLE | Sí (código) | **NO VERIFICADO** | Sin hardware NVIDIA ni cable virtual en el entorno. |
 
 ## 2. Correcciones de la auditoría

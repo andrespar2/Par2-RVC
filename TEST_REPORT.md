@@ -21,7 +21,7 @@
 | Re-verificación real de progreso y limpieza al cancelar | 2026-12-28 | **OK** (progreso 49,5 % conservado; limpieza final 1,2 s) | `test-output/cancel-progress-retest.json`, `test-output/cancel-debug-results.json`, `test-output/cancel-fast-results.json` |
 | Persistencia admin/activación tras reinicio + bloqueo por intentos | 2026-12-28 | **OK** | `test-output/admin-persist-results.json` |
 | Paquete portable extraído (`portable-check.mjs`) | 2026-12-28 | **5/5** | `test-output/portable-results.json` |
-| Release GitHub `v1.0.0-beta.2` (prerelease) | 2026-12-28 | PENDIENTE_RELEASE | API de GitHub + `SHA256SUMS.txt` |
+| Release GitHub `v1.0.0-beta.2` (prerelease) | 2026-12-28 | **Publicado y verificado vía API** | release id `501324575`; ZIP y `SHA256SUMS.txt` en estado `uploaded` con digest coincidente |
 | CUDA / DirectML físico / VB-CABLE | — | **NO VERIFICADO** | hardware ausente |
 
 ## 2. Pruebas unitarias Rust (12/12)
@@ -149,7 +149,16 @@ Script real `test-output/admin-persist-test.mjs` con app final, almacén tempora
 
 ## 8. Publicación GitHub (prerelease beta.2)
 
-PENDIENTE_RELEASE_DETALLE
+- **Tag:** `v1.0.0-beta.2` (anotado) → merge commit `a00ac84` en `main`; `fix/auditoria-beta2` empujada a origin.
+- **Release:** `https://github.com/andrespar2/Par2-RVC/releases/tag/v1.0.0-beta.2`, id `501324575`, `draft=false`, `prerelease=true`, publicado `2026-12-28T18:53:57Z`, target `main`.
+- **Recursos verificados vía API:**
+  - `Par2-RVC-Portable-1.0.0-beta.2.zip`: 1 277 789 927 bytes, id `960282129`, estado `uploaded`, digest `sha256:78b147ed79c050eade5eb6be7b2d806d6f4a3a2a76694fb4d3ac519dcb81f1ff` — coincide con el archivo local y con `SHA256SUMS.txt`. Subida real con `tools/uploader` (Rust) en 1 155 s (1,06 MiB/s).
+  - `SHA256SUMS.txt`: 102 bytes, id `960375285`, estado `uploaded`.
+- **Descarga:** `scripts/publish_release.ps1` comprobó la URL de descarga del ZIP (respuesta HTTP 302 de GitHub hacia el recurso).
+- **Contenido del ZIP comprobado:** `Par2-RVC.exe` idéntico byte a byte al binario final compilado; `LEEME.txt` incluye activación/administración; `PROJECT_STATUS.md` actualizado; sin `GITHUB_SYNC.md`; sin archivos de seguridad ni credenciales.
+- **Versión anterior intacta:** release `v1.0.0` id `500337489` con 2 recursos; `Par2-RVC-Portable-1.0.0.zip` 1 278 597 380 bytes digest `sha256:c563dde1450e833b34496384fd27824cca9afd655aed0d2c33ab0cc641fb9099`; etiqueta `v1.0.0-beta.1` → `f0219da`.
+- **Escaneo de secretos:** sin contraseña del administrador en el repositorio, commits, documentación, ZIP ni recursos del release; los archivos `admin.dat`/`activation.dat`/`anchor.dat` reales permanecen fuera del repo en `%LOCALAPPDATA%\Par2RVC\security`.
+- **ZIP final recompilado** tras la última corrección de código y documentación; la prueba portable 5/5 se ejecutó sobre el mismo binario final y el contenido del paquete final se comprobó (hash del `.exe` dentro del ZIP = binario final).
 
 ## 9. Errores encontrados y corregidos durante la auditoría/pruebas
 
@@ -205,8 +214,8 @@ PENDIENTE_RELEASE_DETALLE
 - [x] **Datos del usuario se conservan al vencer:** personajes/datasets intactos comprobados en E2E y almacén real.
 - [x] **Créditos «Desarrollado por: andrespar2»:** barra lateral, gate, Acerca de, README, docs y release notes.
 - [x] **Nombres personales fuera de opciones predeterminadas:** sin `SyncConfig` con propietario personal; defaults neutrales; `Pardo` solo existe en los datos del usuario, no en código/configuración por defecto.
-- [ ] **Commits documentados en español:** 4 commits de código en la rama + commits de documentación (verificar en el historial final).
+- [x] **Commits documentados en español:** 4 commits de código (workers, backend, frontend, tests), 1 de corrección final, commits de documentación y merge a `main`; todos con mensaje y cuerpo en español.
 - [x] **Versión anterior etiquetada como beta de referencia:** `v1.0.0-beta.1` en `f0219da`.
-- [ ] **Nuevo release corregido:** PENDIENTE_RELEASE_CHECK
+- [x] **Nuevo release corregido:** `v1.0.0-beta.2` prerelease id `501324575` con ZIP y `SHA256SUMS.txt` verificados vía API (digest y tamaño coincidentes).
 - [x] **Compilación portable funciona:** ZIP extraído y prueba portable 5/5.
 - [x] **Pruebas reales ejecutadas:** unitarias Rust 12/12, frontend 6/6, Python 7/7, E2E 20/20, entrenamiento real, persistencia/lockout, cancelación re-verificada, portable 5/5.

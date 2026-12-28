@@ -36,14 +36,14 @@ sobrescribir trabajo ajeno.
 - **Tecnologías:** Rust (Tauri 2), React 19 + TypeScript 5.9 + Vite 8, SQLite WAL, Python 3.12
   aislado (RVC WebUI `918fd76` MIT, PyTorch 2.4.1+cpu, AstraF0, HuBERT, FAISS, Piper 1.9),
   CPAL/Rubato, `sysinfo`, Argon2id + DPAPI, ffmpeg.
-- **Estado:** **beta.2 en desarrollo/verificación** (rama `fix/auditoria-beta2`). Versión
-  publicada de referencia `1.0.0` intacta; etiqueta `v1.0.0-beta.1` → `f0219da`.
+- **Estado:** **`1.0.0-beta.2` publicada como prerelease** (tag `v1.0.0-beta.2` → merge commit
+  `a00ac84` en `main`; release id `501324575`). Versión `1.0.0` y etiqueta `v1.0.0-beta.1`
+  (`f0219da`) conservadas intactas.
 - **Última actualización:** 2026-12-28.
-- **Último commit relevante:** `3e644c8` (base de la rama; cambios beta.2 en el árbol de trabajo
-  antes de los commits finales).
-- **Tarea en curso:** verificación final (entrenamiento real, persistencia, portable) y release
-  `v1.0.0-beta.2`.
-- **Próximo paso recomendado:** sección P.
+- **Último commit relevante:** `a00ac84` (merge de `fix/auditoria-beta2` en `main`, etiquetado);
+  tras él solo hay un commit de documentación con la verificación del release.
+- **Tarea en curso:** ninguna pendiente de la entrega beta.2; ver sección P para el estado final
+  y siguientes pasos opcionales.
 
 ## C. Descripción general
 
@@ -225,8 +225,8 @@ temporal vacío; la prueba genera credenciales aleatorias efímeras. Tras las pr
 | Persistencia admin/activación tras reinicio + lockout | **Verificado en real**: activo 15 días tras reiniciar, login persistente, bloqueo 5 intentos/299 s |
 | Admin real del equipo | **Inicializado localmente** con `andrespar2_admin` mediante formulario; activo 365 días; `admin.dat`/`activation.dat`/`anchor.dat` fuera del repo y cifrados |
 | Documentación beta.2 | Actualizada (`TEST_REPORT.md` con resultados reales) |
-| Paquete portable | **5/5 verificado** (versión previa del ZIP); se regenera con binario final + docs finales antes de publicar |
-| Release `v1.0.0-beta.2` | Pendiente de publicar y verificar (tag + prerelease + assets) |
+| Paquete portable | **5/5 verificado** sobre el binario final; ZIP final con docs actualizadas y `.exe` idéntico al binario compilado |
+| Release `v1.0.0-beta.2` | **Publicado y verificado**: prerelease id `501324575`, ZIP id `960282129` SHA-256 `78b147ed…1f1ff` (1 277 789 927 bytes) y `SHA256SUMS.txt` estado `uploaded` |
 | CUDA / DirectML físico / VB-CABLE | **NO VERIFICADO** |
 
 ## K. Pruebas (resumen; detalle en TEST_REPORT.md)
@@ -280,41 +280,40 @@ temporal vacío; la prueba genera credenciales aleatorias efímeras. Tras las pr
 
 ## P. Punto exacto de continuación
 
-1. **Última modificación:** verificación completa en real (entrenamiento 3 épocas, persistencia
-   admin, cancelación con cierre proactivo, E2E final 20/20, portable 5/5), inicialización real
-   del administrador en este equipo y actualización de documentación.
-2. **Objetivo:** publicar `v1.0.0-beta.2` sin tocar `v1.0.0` y registrar la verificación final.
-3. **Archivos tocados:** commits de código en la rama `fix/auditoria-beta2` (workers, backend,
-   frontend, tests) y documentación pendiente de commit final.
+**Estado de entrega: beta.2 verificada y publicada.** No hay tareas bloqueantes pendientes de esta misión.
+
+1. **Última modificación:** publicación del release `v1.0.0-beta.2` (id `501324575`, prerelease)
+   con ZIP id `960282129` (1 277 789 927 bytes, SHA-256 `78b147ed79c050eade5eb6be7b2d806d6f4a3a2a76694fb4d3ac519dcb81f1ff`)
+   y `SHA256SUMS.txt` id `960375285`, ambos `uploaded`; verificación de que `v1.0.0` sigue intacto;
+   commit final de documentación en `main`.
+2. **Objetivo cumplido:** auditoría, reparación de procesos, progreso real, retirada de GitHub de
+   la app, administrador local + activación offline, créditos, pruebas reales, portable y release.
+3. **Archivos tocados:** ver historial Git (`aec52bc`, `096a053`, `615bcbe`, `c9b9b75`,
+   `b5ef2a5`, `4d22a85`, merge `a00ac84`, commit final de docs).
 4. **Conseguido:** Rust 12/12; frontend 6/6; Python 7/7; E2E 20/20 sobre binario final;
-   entrenamiento real completado/cancelado/reanudado; progreso 49,5 % conservado al cancelar;
-   cancelación con 0 Python en 1,23 s; persistencia y lockout OK; portable 5/5; admin real
-   inicializado (365 días) con archivos cifrados y sin secretos en el repo.
-5. **Pendiente:** commit de documentación, reconstruir ZIP portable con binario+docs finales,
-   merge a `main`, push, tag anotado `v1.0.0-beta.2`, `publish_release.ps1 -Version 1.0.0-beta.2
-   -NotesFile release\RELEASE_NOTES.md -Prerelease`, verificar API/digest y actualizar
-   TEST_REPORT/PROJECT_STATUS/CONTEXT con ID/URL/hash finales y commit de cierre.
-6. **Errores abiertos conocidos:** solo hardware no disponible (CUDA/DirectML físico/VB-CABLE)
-   y la limitación inherente de la protección offline.
-7. **Pruebas realizadas:** todas las de TEST_REPORT §§2–7 sobre el binario final (ver §5.1 para
-   la re-verificación de cancelación).
-8. **Pruebas faltantes:** verificación posterior del release publicado (API GitHub, estado de
-   assets, digest SHA-256, descarga HEAD).
-9. **Qué hacer a continuación:**
-   - `git add` docs/README/CHANGELOG/PROJECT_STATUS/TEST_REPORT/CONTEXT/CONTRIBUTING/AUDITORIA y
-     capturas; commit `docs: actualizar documentacion y resultados de pruebas beta 2`.
-   - Reconstruir `scripts\build_portable.ps1 -Version 1.0.0-beta.2 -SkipBuild -CompressionLevel 1`.
-   - Verificar SHA256SUMS; `git checkout main`; `git merge --no-ff fix/auditoria-beta2`; push main.
-   - Crear tag anotado `v1.0.0-beta.2` (el script lo crea si no existe) y publicar con
-     `scripts\publish_release.ps1 -Version 1.0.0-beta.2 -NotesFile release\RELEASE_NOTES.md -Prerelease`.
-   - Verificar API de GitHub (prerelease, assets uploaded, digest) y actualizar
-     TEST_REPORT §8, PROJECT_STATUS y CONTEXT (sección Q/P) con los datos finales; commit y push.
-10. **Archivos a revisar primero:** `TEST_REPORT.md`, `scripts/publish_release.ps1`,
-    `release\RELEASE_NOTES.md`, `test-output/portable-results.json`,
-    `test-output/cancel-progress-retest.json`, `test-output/cancel-fast-results.json`.
-11. **Decisiones a respetar:** sección I; no tocar `v1.0.0`; no credenciales en repo; no publicar
-    sin verificar; no usar `taskkill`/PowerShell innecesario; conservar job object + cierre
-    proactivo al cancelar; no romper la corrección de stdin con `PeekNamedPipe`.
+   entrenamiento real 3 épocas con cancelación/reanudación y modelo v2 validado; cancelación con
+   progreso conservado y 0 Python en 1,23 s; persistencia admin/activación y bloqueo OK; portable
+   5/5; admin real inicializado (365 días) sin secretos en repo; release publicado y verificado.
+5. **Qué queda pendiente:** nada crítico. Opcional/futuro:
+   - Verificar CUDA/DirectML físico y VB-CABLE en hardware adecuado (siguen **NO VERIFICADOS**).
+   - Medición formal de consumo CPU/RAM frente a v1.0.0 (métrica NO VERIFICADA; sin regresión
+     observada, con menos dependencias y sin worker de sincronización).
+   - Considerar backup/exportación de `security/` no aplica (DPAPI ligado al usuario); documentar
+     recuperación si el usuario cambia de cuenta Windows.
+6. **Errores abiertos conocidos:** solo limitaciones de hardware no disponible y la naturaleza no
+   inviolable de la protección offline.
+7. **Pruebas realizadas:** todas las de TEST_REPORT §§2–8.
+8. **Pruebas no ejecutadas:** CUDA, DirectML físico, VB-CABLE, benchmark formal de rendimiento.
+9. **Qué hacer si se continúa:** leer este CONTEXT y `TEST_REPORT.md`; para cambios futuros mantener
+   `process.rs`, `security.rs`, el cierre proactivo del worker al cancelar, `PeekNamedPipe` en el
+   worker y los eventos `PAR2_PROGRESS`; actualizar documentación y subir versión si se publica.
+10. **Archivos clave a revisar primero:** `TEST_REPORT.md`, `src-tauri/src/process.rs`,
+    `src-tauri/src/security.rs`, `src-tauri/src/training.rs`,
+    `engines/worker/training_worker.py`, `engines/rvc/train/train.py`,
+    `src/components/AdminPanel.tsx`, `scripts/publish_release.ps1`.
+11. **Decisiones a respetar:** sección I; no tocar `v1.0.0` ni `v1.0.0-beta.1`; no credenciales en
+    repo/docs/logs/artefactos; no publicar sin verificar; no `taskkill` ni PowerShell innecesario;
+    no romper el sondeo no bloqueante de stdin.
 
 ## Q. Historial de actualizaciones
 
@@ -372,3 +371,23 @@ temporal vacío; la prueba genera credenciales aleatorias efímeras. Tras las pr
   cancelar (proactivo), protección ante `admin.dat` dañado, deadlock de stdin en Windows.
 - **Problemas pendientes:** publicación y verificación del release `v1.0.0-beta.2`.
 - **Pruebas realizadas:** ver TEST_REPORT §§2–7; todas OK en el binario final.
+
+### 2026-12-28 — Publicación y verificación del release `v1.0.0-beta.2`
+
+- **Resumen:** merge `--no-ff` de `fix/auditoria-beta2` a `main` (`a00ac84`) y push; tag anotado
+  `v1.0.0-beta.2`; `scripts/publish_release.ps1 -Version 1.0.0-beta.2 -NotesFile release/RELEASE_NOTES.md -Prerelease`
+  creó el release id `501324575` (prerelease, draft=false, publicado 2026-12-28T18:53:57Z) y subió
+  `Par2-RVC-Portable-1.0.0-beta.2.zip` (1 277 789 927 bytes, id `960282129`, digest
+  `sha256:78b147ed79c050eade5eb6be7b2d806d6f4a3a2a76694fb4d3ac519dcb81f1ff`) y `SHA256SUMS.txt`
+  (102 bytes, id `960375285`).
+- **Archivos afectados:** `TEST_REPORT.md`, `PROJECT_STATUS.md`, `CONTEXT.md`; artefactos locales
+  `release/Par2-RVC-Portable-1.0.0-beta.2.zip` y `release/SHA256SUMS.txt` (gitignored).
+- **Verificación posterior:** API GitHub confirma prerelease=true, draft=false, assets en estado
+  `uploaded`, tamaños y digest coincidentes con `SHA256SUMS.txt`; release `v1.0.0` y su digest
+  originales intactos; ZIP contiene el `.exe` final idéntico, `LEEME.txt` con activación,
+  `PROJECT_STATUS.md` actualizado y sin `GITHUB_SYNC.md`; prueba portable 5/5 sobre el binario
+  final; escaneo sin secretos.
+- **Problemas pendientes:** ninguno de la misión; siguen **NO VERIFICADOS** CUDA, DirectML físico
+  y VB-CABLE por falta de hardware.
+- **Pruebas realizadas:** verificación API del release, comprobación de contenido del ZIP y
+  portable-check final 5/5.
