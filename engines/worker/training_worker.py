@@ -32,6 +32,7 @@ CANCEL = threading.Event()
 PAUSED = threading.Event()
 LOCK = threading.Lock()
 CURRENT_CHILD: subprocess.Popen | None = None
+CURRENT_JOB = None
 CURRENT_STAGE = "init"
 START_TIME = time.time()
 LOG_FILE = None
@@ -65,12 +66,81 @@ def emit_stage(stage: str, status: str, progress: float = 0.0, message: str = ""
 
 
 # ---------------------------------------------------------------------------
-# Control de pausa / cancelacion (Windows)
+# Control de pausa / cancelacion (Windows, sin taskkill: Job Objects + WinAPI)
 # ---------------------------------------------------------------------------
 if os.name == "nt":
     _ntdll = ctypes.WinDLL("ntdll")
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _PROCESS_SUSPEND_RESUME = 0x0800
+    _PROCESS_SET_QUOTA = 0x0100
+    _PROCESS_TERMINATE = 0x0001
+    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", ctypes.c_uint32),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", ctypes.c_uint32),
+            ("Affinity", ctypes.c_void_p),
+            ("PriorityClass", ctypes.c_uint32),
+            ("SchedulingClass", ctypes.c_uint32),
+        ]
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    _kernel32.CreateJobObjectW.restype = ctypes.c_void_p
+    _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    _kernel32.SetInformationJobObject.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+    ]
+    _kernel32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    _kernel32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    _kernel32.OpenProcess.restype = ctypes.c_void_p
+    _kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    _kernel32.GetStdHandle.restype = ctypes.c_void_p
+    _kernel32.GetStdHandle.argtypes = [ctypes.c_uint32]
+    _kernel32.ReadFile.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_void_p,
+    ]
+    _kernel32.ReadFile.restype = ctypes.c_int
+    _kernel32.PeekNamedPipe.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_uint32),
+        ctypes.c_void_p,
+    ]
+    _kernel32.PeekNamedPipe.restype = ctypes.c_int
 
     def _suspend(pid: int, suspend: bool):
         handle = _kernel32.OpenProcess(_PROCESS_SUSPEND_RESUME, False, int(pid))
@@ -81,6 +151,51 @@ if os.name == "nt":
             return int(fn(handle)) == 0
         finally:
             _kernel32.CloseHandle(handle)
+
+    def _assign_job(child_pid: int):
+        """Asigna el proceso hijo a un Job Object con KILL_ON_JOB_CLOSE.
+
+        Asi el hijo y todos sus descendientes (p. ej. workers del DataLoader) mueren juntos
+        al cerrar el job o al cancelar, sin invocar taskkill.exe.
+        """
+        job = _kernel32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not _kernel32.SetInformationJobObject(
+            job, 9, ctypes.byref(info), ctypes.sizeof(info)
+        ):
+            _kernel32.CloseHandle(job)
+            return None
+        handle = _kernel32.OpenProcess(
+            _PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, int(child_pid)
+        )
+        if not handle:
+            _kernel32.CloseHandle(job)
+            return None
+        ok = _kernel32.AssignProcessToJobObject(job, handle)
+        _kernel32.CloseHandle(handle)
+        if not ok:
+            _kernel32.CloseHandle(job)
+            return None
+        return job
+
+    def _terminate_job(job) -> bool:
+        if not job:
+            return False
+        try:
+            return bool(_kernel32.TerminateJobObject(job, 1))
+        except Exception:
+            return False
+
+    def _close_job(job):
+        if job:
+            try:
+                _kernel32.CloseHandle(job)
+            except Exception:
+                pass
+
 else:  # pragma: no cover
 
     def _suspend(pid: int, suspend: bool):
@@ -90,57 +205,107 @@ else:  # pragma: no cover
         except Exception:
             return False
 
+    def _assign_job(child_pid: int):
+        return None
+
+    def _terminate_job(job) -> bool:
+        return False
+
+    def _close_job(job):
+        pass
+
+
+def _handle_control_command(cmd: str):
+    if cmd == "pause":
+        with LOCK:
+            child = CURRENT_CHILD
+            if child is not None and child.poll() is None and not PAUSED.is_set():
+                if _suspend(child.pid, True):
+                    PAUSED.set()
+                    emit({"type": "control", "state": "paused", "stage": CURRENT_STAGE})
+    elif cmd == "resume":
+        with LOCK:
+            child = CURRENT_CHILD
+            if PAUSED.is_set():
+                if child is not None and child.poll() is None:
+                    _suspend(child.pid, False)
+                PAUSED.clear()
+                emit({"type": "control", "state": "running", "stage": CURRENT_STAGE})
+    elif cmd == "cancel":
+        CANCEL.set()
+        with LOCK:
+            child = CURRENT_CHILD
+            job = CURRENT_JOB
+            terminated = _terminate_job(job)
+            if child is not None and child.poll() is None and not terminated:
+                try:
+                    child.kill()
+                except Exception:
+                    pass
+        emit({"type": "control", "state": "cancelling", "stage": CURRENT_STAGE})
+
 
 def control_reader():
-    """Lee comandos de Rust por stdin en un hilo separado."""
+    """Lee comandos de Rust por stdin en un hilo separado sin bloquear el GIL.
+
+    En Windows, una lectura bloqueante de Python (o de ReadFile via ctypes) sobre una
+    tuberia mientras el hilo principal importa PyTorch provoca un deadlock: el hilo
+    lector retiene el GIL y `import torch` nunca termina (reproducido al lanzar el
+    entrenamiento desde la app). La solucion es sondear con `PeekNamedPipe` (no bloqueante)
+    y solo leer cuando hay datos, durmiendo brevemente entre sondeos.
+    """
     try:
-        for raw in sys.stdin:
-            cmd = raw.strip().lower()
-            if cmd == "pause":
-                with LOCK:
-                    child = CURRENT_CHILD
-                    if child is not None and child.poll() is None and not PAUSED.is_set():
-                        if _suspend(child.pid, True):
-                            PAUSED.set()
-                            emit({"type": "control", "state": "paused", "stage": CURRENT_STAGE})
-            elif cmd == "resume":
-                with LOCK:
-                    child = CURRENT_CHILD
-                    if PAUSED.is_set():
-                        if child is not None and child.poll() is None:
-                            _suspend(child.pid, False)
-                        PAUSED.clear()
-                        emit({"type": "control", "state": "running", "stage": CURRENT_STAGE})
-            elif cmd == "cancel":
-                CANCEL.set()
-                with LOCK:
-                    child = CURRENT_CHILD
-                    if child is not None and child.poll() is None:
-                        kill_tree(child)
-                emit({"type": "control", "state": "cancelling", "stage": CURRENT_STAGE})
+        buf = b""
+        if os.name == "nt":
+            stdin_handle = _kernel32.GetStdHandle(0xFFFFFFF6)  # STD_INPUT_HANDLE (-10)
+            while True:
+                available = ctypes.c_uint32(0)
+                ok = _kernel32.PeekNamedPipe(
+                    stdin_handle, None, 0, None, ctypes.byref(available), None
+                )
+                if not ok:
+                    # stdin no es una tuberia (p. ej. NUL): no hay comandos que leer.
+                    return
+                if available.value > 0:
+                    take = min(int(available.value), 256)
+                    raw = ctypes.create_string_buffer(take)
+                    read = ctypes.c_uint32(0)
+                    ok = _kernel32.ReadFile(
+                        stdin_handle, raw, take, ctypes.byref(read), None
+                    )
+                    if not ok or read.value == 0:
+                        return
+                    buf += raw.raw[: read.value]
+                    while b"\n" in buf:
+                        raw_bytes, buf = buf.split(b"\n", 1)
+                        cmd = raw_bytes.decode("utf-8", errors="replace").strip().lower()
+                        if cmd:
+                            _handle_control_command(cmd)
+                else:
+                    time.sleep(0.05)
+        while True:
+            chunk = os.read(0, 256)
+            if not chunk:
+                break
+            buf += chunk
+            while b"\n" in buf:
+                raw_bytes, buf = buf.split(b"\n", 1)
+                cmd = raw_bytes.decode("utf-8", errors="replace").strip().lower()
+                if cmd:
+                    _handle_control_command(cmd)
     except Exception:
         pass
 
 
 def kill_tree(child: subprocess.Popen | None):
+    """Respaldo directo: termina el proceso hijo (el Job Object cubre a sus descendientes)."""
     if child is None:
         return
     try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(child.pid), "/T", "/F"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                timeout=15,
-            )
-        else:
+        if child.poll() is None:
             child.kill()
     except Exception:
-        try:
-            child.kill()
-        except Exception:
-            pass
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -170,13 +335,36 @@ def _parse_numbers(text: str):
     return None
 
 
+class StageError(RuntimeError):
+    def __init__(self, stage: str, code: int, detail: str):
+        super().__init__(f"Etapa {stage} fallo (codigo {code}): {detail}")
+        self.stage = stage
+        self.code = code
+        self.detail = detail
+
+
+class StageCancelled(RuntimeError):
+    def __init__(self, stage: str):
+        super().__init__(f"Etapa {stage} cancelada por el usuario")
+        self.stage = stage
+
+
 def run_stage(stage: str, args: list[str], total_weight: float, on_line=None, allow_fail_codes=(0,)):
-    """Ejecuta un modulo RVC, reenvia eventos y devuelve (codigo, salida)."""
-    global CURRENT_CHILD, CURRENT_STAGE
+    """Ejecuta un modulo RVC, reenvia eventos y devuelve (codigo, salida).
+
+    El avance de etapas genericas se emite como fraccion 0..1 (Rust aplica los pesos).
+    La etapa `train` usa exclusivamente eventos estructurados `PAR2_PROGRESS`.
+    """
+    global CURRENT_CHILD, CURRENT_JOB, CURRENT_STAGE
+    _ = total_weight
     if CANCEL.is_set():
-        return 130, ""
+        emit_stage(stage, "cancelled", 0.0, "Cancelado por el usuario")
+        raise StageCancelled(stage)
     while PAUSED.is_set() and not CANCEL.is_set():
         time.sleep(0.1)
+    if CANCEL.is_set():
+        emit_stage(stage, "cancelled", 0.0, "Cancelado por el usuario")
+        raise StageCancelled(stage)
     CURRENT_STAGE = stage
     emit_stage(stage, "running", 0.0, f"Iniciando etapa {stage}")
     cmd = [sys.executable, "-s", "-u"] + args
@@ -195,8 +383,10 @@ def run_stage(stage: str, args: list[str], total_weight: float, on_line=None, al
         bufsize=1,
         creationflags=creationflags,
     )
+    job = _assign_job(child.pid)
     with LOCK:
         CURRENT_CHILD = child
+        CURRENT_JOB = job
         if PAUSED.is_set() and not CANCEL.is_set():
             _suspend(child.pid, True)
     tail: list[str] = []
@@ -218,6 +408,14 @@ def run_stage(stage: str, args: list[str], total_weight: float, on_line=None, al
             tail.append(line)
             if len(tail) > 80:
                 tail.pop(0)
+            if line.startswith("PAR2_PROGRESS "):
+                # Telemetria estructurada del motor: la procesa on_line, no se duplica como log.
+                if on_line is not None:
+                    try:
+                        on_line(line)
+                    except Exception:
+                        pass
+                continue
             log_line(stage, line)
             if on_line is not None:
                 try:
@@ -226,13 +424,13 @@ def run_stage(stage: str, args: list[str], total_weight: float, on_line=None, al
                     pass
             now = time.time()
             frac = _parse_numbers(line)
-            if frac is not None and now - last_emit > 0.4:
+            if stage != "train" and frac is not None and now - last_emit > 0.4:
                 last_emit = now
                 emit(
                     {
                         "type": "stage_progress",
                         "stage": stage,
-                        "progress": round(min(1.0, max(0.0, (frac * total_weight))), 4),
+                        "progress": round(min(1.0, max(0.0, frac)), 4),
                         "message": line[:240],
                         "elapsed_seconds": round(now - START_TIME, 1),
                     }
@@ -249,6 +447,7 @@ def run_stage(stage: str, args: list[str], total_weight: float, on_line=None, al
             try:
                 code = child.wait(timeout=5)
             except Exception:
+                _terminate_job(job)
                 kill_tree(child)
                 try:
                     code = child.wait(timeout=15)
@@ -256,24 +455,19 @@ def run_stage(stage: str, args: list[str], total_weight: float, on_line=None, al
                     code = -1
         with LOCK:
             CURRENT_CHILD = None
+            CURRENT_JOB = None
+        # Cerrar el Job Object con KILL_ON_JOB_CLOSE garantiza que no queden descendientes.
+        _close_job(job)
         if PAUSED.is_set() and CANCEL.is_set():
             PAUSED.clear()
     if CANCEL.is_set():
         emit_stage(stage, "cancelled", 0.0, "Cancelado por el usuario")
-        return 130, "\n".join(tail)
+        raise StageCancelled(stage)
     if code not in allow_fail_codes:
         emit_stage(stage, "error", 0.0, f"La etapa {stage} fallo (codigo {code})")
         raise StageError(stage, code, tail[-1] if tail else "Sin salida del motor")
     emit_stage(stage, "done", 1.0, f"Etapa {stage} completada")
     return code, "\n".join(tail)
-
-
-class StageError(RuntimeError):
-    def __init__(self, stage: str, code: int, detail: str):
-        super().__init__(f"Etapa {stage} fallo (codigo {code}): {detail}")
-        self.stage = stage
-        self.code = code
-        self.detail = detail
 
 
 # ---------------------------------------------------------------------------
@@ -541,64 +735,133 @@ def main() -> int:
         prepare_training_files(exp_dir, cfg)
         emit_stage("prepare", "done", 1.0, "Lista de entrenamiento preparada")
 
-        # 5. Entrenamiento
-        def on_train_line(line: str):
-            nonlocal last_epoch
-            m = re.search(r"====>\s*[^:]*:\s*(\d+)\b", line)
-            if m:
-                last_epoch = max(last_epoch, min(epochs, int(m.group(1))))
-                emit_progress()
-                return
-            m = re.search(
-                r"loss_disc=([\d.]+), loss_gen=([\d.]+), loss_fm=([\d.]+),loss_mel=([\d.]+), loss_kl=([\d.]+)",
-                line,
-            )
-            if m:
-                loss_state.update(
-                    {
-                        "loss_disc": float(m.group(1)),
-                        "loss_gen": float(m.group(2)),
-                        "loss_fm": float(m.group(3)),
-                        "loss_mel": float(m.group(4)),
-                        "loss_kl": float(m.group(5)),
-                    }
-                )
-                emit_progress()
-                return
-            m = re.search(r"\[\s*(\d+)%\]", line)
-            if m and last_epoch >= 1:
-                batch_state["fraction"] = max(0.0, min(0.999, int(m.group(1)) / 100.0))
-                emit_progress()
+        # 5. Entrenamiento: progreso real desde eventos estructurados de train.train
+        # (epocas, batches, perdidas, checkpoints). Sin temporizadores ni formulas basadas
+        # solo en tiempo: la fraccion siempre sale de lo que el motor ha completado.
+        train_state = {
+            "epoch": 0,
+            "total_epochs": epochs,
+            "batch": 0,
+            "total_batches": 0,
+            "fraction": 0.0,
+            "losses": {},
+        }
 
-        last_epoch = 0
-        loss_state: dict = {}
-        batch_state = {"fraction": 0.0}
-        last_progress_emit = [0.0]
-
-        def emit_progress(force: bool = False):
-            now = time.time()
-            if not force and now - last_progress_emit[0] < 0.3:
-                return
-            last_progress_emit[0] = now
-            done = max(0.0, min(1.0, (last_epoch - 1 + batch_state["fraction"]) / epochs)) if last_epoch > 0 else 0.0
-            elapsed = now - START_TIME
+        def emit_train_progress(checkpoint=None):
+            st = train_state
+            total_b = int(st["total_batches"] or 0)
+            epoch = int(st["epoch"])
+            frac = max(0.0, min(1.0, float(st["fraction"])))
+            elapsed = time.time() - START_TIME
             eta = None
-            trained_fraction = (max(1, last_epoch - 1) + batch_state["fraction"]) / epochs
-            if trained_fraction > 0.02:
-                eta = round(elapsed * (1.0 - trained_fraction) / trained_fraction, 1)
-            emit(
-                {
-                    "type": "progress",
-                    "stage": "train",
-                    "epoch": last_epoch,
-                    "total_epochs": epochs,
-                    "epoch_fraction": round(batch_state["fraction"], 4),
-                    "progress": round(done, 4),
-                    "elapsed_seconds": round(elapsed, 1),
-                    "eta_seconds": eta,
-                    **loss_state,
+            if frac >= 0.02 and elapsed >= 1.0:
+                eta = round(elapsed * (1.0 - frac) / frac, 1)
+            payload = {
+                "type": "progress",
+                "stage": "train",
+                "epoch": epoch,
+                "total_epochs": int(st["total_epochs"]),
+                "batch": int(st["batch"]),
+                "total_batches": total_b,
+                "epoch_fraction": round(min(1.0, st["batch"] / total_b), 4) if total_b else 0.0,
+                "progress": round(frac, 4),
+                "elapsed_seconds": round(elapsed, 1),
+                "eta_seconds": eta,
+            }
+            payload.update(st["losses"])
+            if checkpoint is not None:
+                payload["checkpoint"] = checkpoint
+            emit(payload)
+
+        def on_train_line(line: str):
+            if not line.startswith("PAR2_PROGRESS "):
+                return
+            try:
+                data = json.loads(line[len("PAR2_PROGRESS "):])
+            except Exception:
+                return
+            if not isinstance(data, dict):
+                return
+            ev = str(data.get("event", ""))
+            st = train_state
+            total_epochs = int(data.get("total_epochs") or st["total_epochs"] or epochs)
+            st["total_epochs"] = total_epochs
+            if data.get("total_batches"):
+                st["total_batches"] = int(data["total_batches"])
+            if ev == "resume":
+                log_line(
+                    "train",
+                    f"Reanudando desde el ultimo checkpoint (epoca {data.get('saved_epoch', '?')})",
+                )
+                return
+            if ev == "already_trained":
+                st["epoch"] = int(data.get("epoch") or total_epochs)
+                st["batch"] = int(st["total_batches"] or 0)
+                st["fraction"] = min(1.0, st["epoch"] / max(1, total_epochs))
+                log_line(
+                    "train",
+                    f"El modelo ya estaba entrenado ({st['epoch']}/{total_epochs} epocas); se omite el reentrenamiento",
+                )
+                emit_train_progress()
+                return
+            if ev == "epoch_start":
+                st["epoch"] = int(data.get("epoch") or 1)
+                st["batch"] = 0
+                st["fraction"] = (st["epoch"] - 1) / max(1, total_epochs)
+                log_line(
+                    "train",
+                    f"Iniciando epoca {st['epoch']} de {total_epochs} ({st['total_batches']} batches)",
+                )
+                emit_train_progress()
+                return
+            if ev == "batch":
+                st["epoch"] = int(data.get("epoch") or st["epoch"])
+                tb = int(data.get("total_batches") or st["total_batches"] or 0)
+                st["total_batches"] = tb
+                st["batch"] = int(data.get("batch") or 0)
+                for key in ("loss_disc", "loss_gen", "loss_fm", "loss_mel", "loss_kl"):
+                    if data.get(key) is not None:
+                        st["losses"][key] = data[key]
+                if tb > 0:
+                    st["fraction"] = ((st["epoch"] - 1) + (st["batch"] / tb)) / max(
+                        1, total_epochs
+                    )
+                emit_train_progress()
+                return
+            if ev == "epoch_end":
+                st["epoch"] = int(data.get("epoch") or st["epoch"])
+                st["batch"] = int(st["total_batches"] or 0)
+                st["fraction"] = min(1.0, st["epoch"] / max(1, total_epochs))
+                log_line(
+                    "train",
+                    f"Epoca {st['epoch']} de {total_epochs} completada en {data.get('seconds', '?')} s",
+                )
+                emit_train_progress()
+                return
+            if ev == "checkpoint":
+                cp = {
+                    "epoch": int(data.get("epoch") or st["epoch"]),
+                    "step": int(data.get("step") or 0),
+                    "file": data.get("file") or "",
+                    "weights": data.get("weights"),
                 }
-            )
+                log_line(
+                    "train",
+                    f"Checkpoint guardado: epoca {cp['epoch']} · paso {cp['step']} · {cp['file']}",
+                )
+                emit_train_progress(checkpoint=cp)
+                return
+            if ev == "complete":
+                st["epoch"] = int(data.get("epoch") or total_epochs)
+                st["total_epochs"] = total_epochs
+                st["fraction"] = 1.0
+                if st["total_batches"]:
+                    st["batch"] = int(st["total_batches"])
+                log_line(
+                    "train",
+                    f"Entrenamiento RVC completado: {st['epoch']}/{total_epochs} epocas",
+                )
+                emit_train_progress()
 
         train_args = [
             "-m",
@@ -634,6 +897,8 @@ def main() -> int:
                 "stage": "train",
                 "epoch": 0,
                 "total_epochs": epochs,
+                "batch": 0,
+                "total_batches": 0,
                 "epoch_fraction": 0.0,
                 "progress": 0.0,
                 "elapsed_seconds": round(time.time() - START_TIME, 1),
@@ -641,7 +906,6 @@ def main() -> int:
             }
         )
         run_stage("train", train_args, 0.58, on_line=on_train_line)
-        emit_progress(force=True)
 
         # 5b. Garantizar el modelo de inferencia (respaldo si el entreno ya estaba completo).
         expected_model = RVC_DIR / "assets" / "weights" / f"{exp_name}.pth"
@@ -698,6 +962,9 @@ def main() -> int:
         }
         emit(result)
         return 0
+    except StageCancelled as exc:
+        log_line(exc.stage, "Entrenamiento cancelado por el usuario", "warning")
+        return 130
     except StageError as exc:
         log_line(exc.stage, str(exc), "error")
         emit({"type": "error", "message": str(exc), "stage": exc.stage})

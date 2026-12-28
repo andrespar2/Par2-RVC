@@ -91,17 +91,25 @@ def _probe():
     except Exception as exc:
         result["torch_error"] = str(exc)
 
-    try:
-        import torch_directml
+    # DirectML es experimental y su inicializacion puede tardar decenas de segundos en algunas
+    # GPU. Solo se sondea cuando el usuario lo pide (refresco manual de la sonda / modo GPU).
+    if os.environ.get("PAR2RVC_PROBE_DIRECTML") == "1":
+        try:
+            import torch_directml
 
-        device = torch_directml.device(torch_directml.default_device())
-        probe = torch.ones(4, dtype=torch.float32).to(device)
-        _ = (probe + 1).cpu()
-        result["directml_available"] = True
-        result["directml_device_name"] = str(torch_directml.device_name(torch_directml.default_device()))
-    except Exception as exc:
+            device = torch_directml.device(torch_directml.default_device())
+            probe = torch.ones(4, dtype=torch.float32).to(device)
+            _ = (probe + 1).cpu()
+            result["directml_probed"] = True
+            result["directml_available"] = True
+            result["directml_device_name"] = str(torch_directml.device_name(torch_directml.default_device()))
+        except Exception as exc:
+            result["directml_available"] = False
+            result["directml_error"] = f"{type(exc).__name__}: {exc}"
+    else:
         result["directml_available"] = False
-        result["directml_error"] = f"{type(exc).__name__}: {exc}"
+        result["directml_probed"] = False
+        result["directml_error"] = "No sondeado (DirectML es experimental; usa Actualizar sonda o el modo GPU)."
 
     # Modo automatico fiable: CUDA si existe; si no, CPU. DirectML queda como opcion
     # explicita (modo GPU) porque algunas operaciones RVC fallan en ciertas GPUs.
