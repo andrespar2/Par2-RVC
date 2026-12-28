@@ -1,8 +1,10 @@
 use crate::error::{AppError, AppResult};
+use crate::process;
 use crate::storage::clean_path;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[derive(Clone, Debug)]
 pub struct EnginePaths {
@@ -179,7 +181,13 @@ fn parse_prefixed_json(stdout: &str, prefix: &str) -> Option<Value> {
 }
 
 /// Ejecuta la sonda de capacidades del motor Python. Bloquea; usar spawn_blocking.
+/// Por defecto no inicializa DirectML (experimental): eso puede tardar decenas de segundos en
+/// algunas GPU. Solo se sondea cuando `include_directml` es true (botón de actualizar).
 pub fn probe_engine(engine: &EnginePaths) -> Value {
+    probe_engine_with(engine, false)
+}
+
+pub fn probe_engine_with(engine: &EnginePaths, include_directml: bool) -> Value {
     if !engine.python_ready() {
         return serde_json::json!({
             "ok": false,
@@ -199,10 +207,28 @@ pub fn probe_engine(engine: &EnginePaths) -> Value {
         });
     }
     let mut cmd = engine.python_command("probe.py");
-    match cmd.output() {
+    cmd.env(
+        "PAR2RVC_PROBE_DIRECTML",
+        if include_directml { "1" } else { "0" },
+    );
+    match process::manager().run_command(
+        "python-probe",
+        "Sonda de capacidades del motor",
+        &mut cmd,
+        None,
+        Duration::from_secs(180),
+    ) {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            if out.timed_out {
+                return serde_json::json!({
+                    "ok": false,
+                    "error": format!("La sonda del motor supero el tiempo maximo de espera ({} s).", out.duration_ms / 1000),
+                    "stderr_tail": stderr.lines().rev().take(20).collect::<Vec<_>>().join("\n"),
+                    "engine_dir": clean_path(&engine.engine_dir),
+                });
+            }
             if let Some(mut v) = parse_prefixed_json(&stdout, "PAR2_JSON ") {
                 if let Some(s) = v.get("directml_device_name").and_then(|x| x.as_str()) {
                     let cleaned = s.trim_matches('\0').trim().to_string();
@@ -214,7 +240,7 @@ pub fn probe_engine(engine: &EnginePaths) -> Value {
             }
             serde_json::json!({
                 "ok": false,
-                "error": format!("La sonda del motor no devolvio JSON valido (codigo {}).", out.status.code().unwrap_or(-1)),
+                "error": format!("La sonda del motor no devolvio JSON valido (codigo {}).", out.status_code.unwrap_or(-1)),
                 "stderr_tail": stderr.lines().rev().take(20).collect::<Vec<_>>().join("\n"),
                 "stdout_tail": stdout.lines().rev().take(20).collect::<Vec<_>>().join("\n"),
                 "engine_dir": clean_path(&engine.engine_dir),
@@ -240,15 +266,28 @@ pub fn inspect_model(engine: &EnginePaths, model: &Path, index: Option<&Path>) -
             cmd.arg(idx);
         }
     }
-    match cmd.output() {
+    match process::manager().run_command(
+        "python-inspect",
+        "Validacion de modelo RVC",
+        &mut cmd,
+        None,
+        Duration::from_secs(120),
+    ) {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout).to_string();
             let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            if out.timed_out {
+                return serde_json::json!({
+                    "ok": false,
+                    "valid": false,
+                    "error": "La validacion del modelo supero el tiempo maximo de espera."
+                });
+            }
             parse_prefixed_json(&stdout, "PAR2_JSON ").unwrap_or_else(|| {
                 serde_json::json!({
                     "ok": false,
                     "valid": false,
-                    "error": format!("No se pudo validar el modelo (codigo {}). {}", out.status.code().unwrap_or(-1), stderr.lines().rev().take(4).collect::<Vec<_>>().join(" "))
+                    "error": format!("No se pudo validar el modelo (codigo {}). {}", out.status_code.unwrap_or(-1), stderr.lines().rev().take(4).collect::<Vec<_>>().join(" "))
                 })
             })
         }

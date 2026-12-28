@@ -25,6 +25,7 @@ pub fn get_settings(state: State<'_, Arc<AppState>>) -> Settings {
 
 #[tauri::command]
 pub fn save_settings(state: State<'_, Arc<AppState>>, settings: Settings) -> AppResult<Settings> {
+    state.security.require_active()?;
     if !["auto", "cpu", "gpu"].contains(&settings.engine_mode.as_str()) {
         return Err(AppError::Message(
             "Modo de motor invalido (auto, cpu o gpu).".into(),
@@ -119,14 +120,19 @@ pub fn get_engine_probe(state: State<'_, Arc<AppState>>) -> Value {
 fn collect_gpus(probe: &Value) -> Vec<Value> {
     let mut gpus: Vec<Value> = Vec::new();
     if let Some(nv) = crate::engine::which("nvidia-smi") {
-        if let Ok(out) = std::process::Command::new(nv)
-            .args([
-                "--query-gpu=name,memory.total,memory.used,utilization.gpu,driver_version",
-                "--format=csv,noheader,nounits",
-            ])
-            .output()
-        {
-            if out.status.success() {
+        let mut cmd = std::process::Command::new(nv);
+        cmd.args([
+            "--query-gpu=name,memory.total,memory.used,utilization.gpu,driver_version",
+            "--format=csv,noheader,nounits",
+        ]);
+        if let Ok(out) = crate::process::manager().run_command(
+            "nvidia-smi",
+            "Consultar GPU NVIDIA",
+            &mut cmd,
+            None,
+            std::time::Duration::from_secs(5),
+        ) {
+            if out.success {
                 for line in String::from_utf8_lossy(&out.stdout).lines() {
                     let parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
                     if parts.len() >= 5 {
@@ -317,6 +323,7 @@ pub async fn change_storage_root(
     state: State<'_, Arc<AppState>>,
     new_root: String,
 ) -> AppResult<Settings> {
+    state.security.require_active()?;
     let state = Arc::clone(&state);
     if state.realtime.is_active() {
         return Err(AppError::Message(
@@ -383,7 +390,6 @@ pub async fn change_storage_root(
                 &format!("{old_root_display} -> {new_root_display}"),
                 "info",
             );
-            crate::sync::notify_sync(&state);
             Ok(settings)
         }
         Err(e) => {

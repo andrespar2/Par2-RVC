@@ -415,6 +415,7 @@ pub async fn import_model(
     state: State<'_, Arc<AppState>>,
     input: ImportModelInput,
 ) -> AppResult<Character> {
+    state.security.require_active()?;
     let state = Arc::clone(&state);
     let character_name = validate_name(&input.character_name)?;
     let model_src = PathBuf::from(input.model_path.trim());
@@ -577,7 +578,6 @@ pub async fn import_model(
         ),
         "success",
     );
-    let _ = crate::sync::enqueue_for_model_and_project(&state, &model_id, "");
     let conn = db.lock();
     get_character(&conn, &character.id)?
         .ok_or_else(|| AppError::Message("No se pudo recuperar el personaje.".into()))
@@ -709,6 +709,7 @@ pub fn export_model(
     dest_zip: String,
     include_checkpoints: bool,
 ) -> AppResult<Value> {
+    state.security.require_active()?;
     let db = state.db();
     let conn = db.lock();
     let Some(model) = get_model(&conn, &model_id)? else {
@@ -813,6 +814,7 @@ pub fn export_character(
     character_id: String,
     dest_zip: String,
 ) -> AppResult<Value> {
+    state.security.require_active()?;
     let db = state.db();
     let conn = db.lock();
     let Some(character) = get_character(&conn, &character_id)? else {

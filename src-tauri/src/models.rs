@@ -61,40 +61,6 @@ impl Default for TtsDefaults {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
-pub struct SyncConfig {
-    pub enabled: bool,
-    pub auto_sync: bool,
-    pub owner: String,
-    pub repo: String,
-    pub branch: String,
-    pub include: Vec<String>,
-    pub large_file_threshold_mb: u64,
-    pub release_tag: String,
-}
-
-impl Default for SyncConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            auto_sync: true,
-            owner: "andrespar2".into(),
-            repo: "Par2-RVC".into(),
-            branch: "main".into(),
-            include: vec![
-                "models".into(),
-                "audios".into(),
-                "texts".into(),
-                "projects".into(),
-                "config".into(),
-            ],
-            large_file_threshold_mb: 20,
-            release_tag: "par2rvc-sync-assets".into(),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-#[serde(rename_all = "camelCase", default)]
 pub struct TrainingDefaults {
     pub character_name: String,
     pub epochs: u32,
@@ -137,7 +103,6 @@ pub struct Settings {
     pub realtime: RealtimeSettings,
     pub tts: TtsDefaults,
     pub training: TrainingDefaults,
-    pub sync: SyncConfig,
 }
 
 impl Default for Settings {
@@ -150,7 +115,6 @@ impl Default for Settings {
             realtime: RealtimeSettings::default(),
             tts: TtsDefaults::default(),
             training: TrainingDefaults::default(),
-            sync: SyncConfig::default(),
         }
     }
 }
@@ -260,6 +224,8 @@ pub struct TrainingJob {
     pub total_epochs: i64,
     pub progress: f64,
     pub losses: Value,
+    /// Fases del entrenamiento con su estado y avance real (preprocess, pitch, hubert, train...).
+    pub phases: Value,
     pub eta_seconds: Option<f64>,
     pub elapsed_seconds: f64,
     pub message: String,
@@ -323,36 +289,4 @@ pub struct Activity {
     pub detail: String,
     pub level: String,
     pub created_at: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncJob {
-    pub id: i64,
-    pub entity_type: String,
-    pub entity_id: String,
-    pub category: String,
-    pub action: String,
-    pub local_path: String,
-    pub remote_path: String,
-    pub sha256: String,
-    pub size_bytes: i64,
-    pub status: String,
-    pub attempts: i64,
-    pub last_error: Option<String>,
-    pub next_attempt_at: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncHistory {
-    pub id: i64,
-    pub queue_id: Option<i64>,
-    pub action: String,
-    pub status: String,
-    pub detail: String,
-    pub created_at: String,
-    pub duration_ms: i64,
 }

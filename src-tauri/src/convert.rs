@@ -1,6 +1,7 @@
 use crate::audio::{encode_output, probe_audio};
 use crate::error::{AppError, AppResult};
 use crate::models::Model;
+use crate::process;
 use crate::rows::get_model;
 use crate::state::AppState;
 use crate::storage::{clean_path, now_iso, safe_file_name, sha256_file, slugify, unique_path};
@@ -9,7 +10,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
@@ -212,15 +213,21 @@ pub fn run_rvc_cli(
         .arg("--output")
         .arg(clean_path(output_wav))
         .arg("--overwrite");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let out = cmd
-        .output()
+    let out = process::manager()
+        .run_command(
+            "python-offline-convert",
+            "Conversion RVC de audio",
+            &mut cmd,
+            None,
+            Duration::from_secs(1800),
+        )
         .map_err(|e| AppError::Message(format!("No se pudo ejecutar el motor RVC: {e}")))?;
-    if !out.status.success() {
+    if out.timed_out {
+        return Err(AppError::Message(
+            "La conversion RVC supero el tiempo maximo de espera (30 minutos) y se detuvo.".into(),
+        ));
+    }
+    if !out.success {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         let tail: Vec<&str> = stderr
@@ -235,7 +242,7 @@ pub fn run_rvc_cli(
             .collect();
         return Err(AppError::Message(format!(
             "El motor RVC fallo (codigo {}): {}",
-            out.status.code().unwrap_or(-1),
+            out.status_code.unwrap_or(-1),
             if tail.is_empty() {
                 "sin detalle".to_string()
             } else {
@@ -381,9 +388,7 @@ pub fn convert_files_blocking(state: &Arc<AppState>, input: ConvertInput) -> App
                     ),
                     "success",
                 );
-                if let Some(rec) = &rec {
-                    let _ = crate::sync::enqueue_for_recording(state, &rec.id);
-                }
+                let _ = &rec;
                 let result = ConversionResult {
                     input_path: file.clone(),
                     output_path: Some(output_path.clone()),

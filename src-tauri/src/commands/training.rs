@@ -57,6 +57,7 @@ pub async fn import_dataset_files(
     files: Vec<String>,
     consent: bool,
 ) -> AppResult<Dataset> {
+    state.security.require_active()?;
     if !consent {
         return Err(AppError::Message(
             "Debes confirmar que tienes derechos y consentimiento para usar estos audios antes de importarlos.".into(),
@@ -232,6 +233,7 @@ pub fn start_training_job(
     state: State<'_, Arc<AppState>>,
     input: StartTrainingInput,
 ) -> AppResult<TrainingJob> {
+    state.security.require_active()?;
     training::start_training(&state, input)
 }
 
@@ -254,6 +256,7 @@ pub fn resume_training_job(
     state: State<'_, Arc<AppState>>,
     job_id: String,
 ) -> AppResult<TrainingJob> {
+    state.security.require_active()?;
     training::resume_training(&state, &job_id)
 }
 

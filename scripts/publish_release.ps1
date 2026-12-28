@@ -1,6 +1,8 @@
 # Publica una version de Par2 RVC en GitHub Releases con el paquete portable y su SHA-256.
-# Uso: powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.0.0 [-NotesFile release\RELEASE_NOTES.md] [-Prerelease]
-# Token: variable de entorno PAR2RVC_SYNC_TOKEN o credenciales de Git para github.com (nunca se imprime).
+# Uso: powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.0.0-beta.2 [-NotesFile release\RELEASE_NOTES.md] [-Prerelease]
+# Token: variable de entorno PAR2RVC_RELEASE_TOKEN (o PAR2RVC_SYNC_TOKEN) o credenciales de Git
+# para github.com. Nunca se imprime ni se guarda en el repositorio.
+# Los recursos se suben con la herramienta Rust tools\uploader (fuera del binario de la app).
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [string]$Root = "",
@@ -21,13 +23,22 @@ $tag = "v$Version"
 if (-not (Test-Path $zip)) { throw "No existe $zip. Ejecuta scripts\build_portable.ps1 primero." }
 if (-not (Test-Path $sums)) { throw "No existe $sums" }
 
-$token = $env:PAR2RVC_SYNC_TOKEN
+$token = $env:PAR2RVC_RELEASE_TOKEN
+if ([string]::IsNullOrWhiteSpace($token)) { $token = $env:PAR2RVC_SYNC_TOKEN }
 if ([string]::IsNullOrWhiteSpace($token)) {
     $in = "protocol=https`nhost=github.com`n`n"
     $cred = $in | git credential fill 2>$null
     $token = (($cred | Select-String '^password=') -replace '^password=', '').Trim()
 }
-if ([string]::IsNullOrWhiteSpace($token)) { throw "No hay token de GitHub (PAR2RVC_SYNC_TOKEN o Git Credential Manager)." }
+if ([string]::IsNullOrWhiteSpace($token)) { throw "No hay token de GitHub (PAR2RVC_RELEASE_TOKEN, PAR2RVC_SYNC_TOKEN o Git Credential Manager)." }
+
+# Compilar la herramienta de subida Rust (crate separado del binario de la aplicacion).
+$uploaderManifest = Join-Path $Root "tools\uploader\Cargo.toml"
+$uploaderExe = Join-Path $Root "tools\uploader\target\release\par2-upload-asset.exe"
+if (-not (Test-Path $uploaderManifest)) { throw "No existe $uploaderManifest" }
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+& cargo build --release --manifest-path $uploaderManifest
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $uploaderExe)) { throw "No se pudo compilar tools\uploader" }
 $headers = @{ Authorization = "Bearer $token"; "User-Agent" = "Par2RVC-Release"; Accept = "application/vnd.github+json"; "X-GitHub-Api-Version" = "2022-11-28" }
 $api = "https://api.github.com/repos/$Owner/$Repo"
 
@@ -78,14 +89,11 @@ function Send-Asset {
     param([long]$ReleaseId, [string]$FilePath, [string]$ContentType)
     $fileName = [IO.Path]::GetFileName($FilePath)
     $size = (Get-Item $FilePath).Length
-    Write-Host ("[>] Subiendo {0} ({1:N1} MB)..." -f $fileName, ($size / 1MB))
-    # Subida en streaming con Python (curl.exe en Windows falla con --data-binary en archivos > ~1 GB).
-    $uploader = Join-Path $Root "scripts\upload_release_asset.py"
-    $pyUpload = Join-Path $Root "engines\runtime\python\python.exe"
-    if (-not (Test-Path $pyUpload)) { $pyUpload = "python" }
+    Write-Host ("[>] Subiendo {0} ({1:N1} MB) con tools\\uploader..." -f $fileName, ($size / 1MB))
+    # Herramienta Rust independiente (reqwest): sube el archivo directamente sin Python/curl.
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $pyUpload
-    $psi.Arguments = "`"$uploader`" $Owner $Repo $ReleaseId `"$FilePath`" $ContentType"
+    $psi.FileName = $uploaderExe
+    $psi.Arguments = "$Owner $Repo $ReleaseId `"$FilePath`" $ContentType"
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true

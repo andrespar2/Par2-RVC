@@ -39,6 +39,7 @@ pub async fn tts_generate(
     state: State<'_, Arc<AppState>>,
     input: TtsGenerateInput,
 ) -> AppResult<TtsItem> {
+    state.security.require_active()?;
     let state = Arc::clone(&state);
     tauri::async_runtime::spawn_blocking(move || tts::generate_blocking(&state, input))
         .await

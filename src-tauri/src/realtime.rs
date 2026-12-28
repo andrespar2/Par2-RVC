@@ -1,6 +1,7 @@
 use crate::audio::{find_device, probe_audio};
 use crate::engine::EnginePaths;
 use crate::error::{AppError, AppResult};
+use crate::process;
 use crate::rows::{get_model, get_recording};
 use crate::state::AppState;
 use crate::storage::{clean_path, now_iso, safe_file_name, sha256_file};
@@ -15,7 +16,7 @@ use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -244,23 +245,24 @@ fn spawn_worker(engine: &EnginePaths, log_path: &PathBuf) -> AppResult<(u16, u32
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .current_dir(&engine.rvc_dir);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd.spawn().map_err(|e| {
-        AppError::Message(format!("No se pudo iniciar el worker de tiempo real: {e}"))
-    })?;
+    // Proceso registrado en el gestor central (CREATE_NO_WINDOW, PID, estado y cierre).
+    let (proc_id, mut child) = process::manager()
+        .spawn_child("python-realtime", "Conversion en tiempo real", &mut cmd)
+        .map_err(|e| {
+            AppError::Message(format!("No se pudo iniciar el worker de tiempo real: {e}"))
+        })?;
     let worker_pid = child.id();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| AppError::Message("Sin stdout del worker".into()))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| AppError::Message("Sin stderr del worker".into()))?;
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        process::kill_tree(worker_pid);
+        process::finish_by_id(
+            &proc_id,
+            None,
+            Some("No se pudieron capturar stdout/stderr del worker de tiempo real.".into()),
+        );
+        return Err(AppError::Message(
+            "Sin stdout/stderr del worker de tiempo real".into(),
+        ));
+    };
     let log_path_clone = log_path.clone();
     let stderr_path = log_path.with_extension("stderr.log");
     // Hilo que lee stderr a archivo.
@@ -280,9 +282,10 @@ fn spawn_worker(engine: &EnginePaths, log_path: &PathBuf) -> AppResult<(u16, u32
             }
         }
     });
-    // Hilo que espera la linea del puerto y luego drena stdout al log.
+    // Hilo que espera la linea del puerto, drena stdout al log y registra la salida del proceso.
     let (tx, rx) = mpsc::channel::<Result<u16, String>>();
     let log_for_thread = log_path_clone;
+    let proc_id_for_thread = proc_id.clone();
     std::thread::spawn(move || {
         use std::io::BufRead;
         let mut reader = std::io::BufReader::new(stdout);
@@ -314,15 +317,33 @@ fn spawn_worker(engine: &EnginePaths, log_path: &PathBuf) -> AppResult<(u16, u32
                 "El worker de tiempo real termino antes de abrir el puerto TCP.".into(),
             ));
         }
-        let _ = child.wait();
+        let status = child.wait();
+        let code = status.as_ref().ok().and_then(|s| s.code());
+        let ok = status.as_ref().map(|s| s.success()).unwrap_or(false);
+        process::finish_by_id(
+            &proc_id_for_thread,
+            code,
+            if ok {
+                None
+            } else {
+                Some(format!(
+                    "El worker de tiempo real termino (codigo {}).",
+                    code.unwrap_or(-1)
+                ))
+            },
+        );
     });
     let port = match rx.recv_timeout(Duration::from_secs(150)) {
         Ok(Ok(p)) => p,
-        Ok(Err(e)) => return Err(AppError::Message(e)),
+        Ok(Err(e)) => {
+            process::kill_tree(worker_pid);
+            return Err(AppError::Message(e));
+        }
         Err(_) => {
+            process::kill_tree(worker_pid);
             return Err(AppError::Message(
                 "Tiempo de espera agotado iniciando el worker de tiempo real.".into(),
-            ))
+            ));
         }
     };
     Ok((port, worker_pid))
@@ -1022,7 +1043,6 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
                             "success",
                         );
                         feed_state.emit("realtime://recording", json!({"recordingId": rec_id, "path": clean_path(&final_path), "duration": duration}));
-                        let _ = crate::sync::enqueue_for_recording(&feed_state, &rec_id);
                     }
                 } else {
                     let _ = std::fs::remove_file(&partial);
@@ -1092,21 +1112,9 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
     Ok(info)
 }
 
+/// Termina el arbol del worker sin invocar `taskkill.exe` ni interpretes de comandos.
 fn kill_pid(pid: u32) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .creation_flags(0x08000000)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-    }
+    let _ = process::kill_tree(pid);
 }
 
 fn build_input<T>(

@@ -11,8 +11,6 @@ pub enum AppError {
     Db(#[from] rusqlite::Error),
     #[error("Error de JSON: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("Error de red: {0}")]
-    Http(#[from] reqwest::Error),
     #[error("Error de audio WAV: {0}")]
     Audio(#[from] hound::Error),
 }
