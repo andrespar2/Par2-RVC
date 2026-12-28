@@ -1,8 +1,8 @@
-# Informe de pruebas — Par2 RVC 1.0.0-beta.2
+# Informe de pruebas — Par2 RVC 1.0.0-beta.3
 
 **Fecha:** 2026-12-28 (UTC).  
 **Entorno:** Windows 10 Pro 19045 x64 · Intel Core i5-6200U (2 núcleos / 4 hilos) · 7,9 GB RAM · Intel HD Graphics 520 · **sin GPU NVIDIA/CUDA** · **sin VB-CABLE**.  
-**Rama:** `fix/auditoria-beta2`. **Desarrollado por:** andrespar2.
+**Ramas:** `fix/auditoria-beta2` (beta.2, histórico §§1–8) y `fix/tts-realtime-audio-optimization` integrada en `main` para **1.0.0-beta.3** (§9). **Desarrollado por:** andrespar2.
 
 > Solo se marca como verificado lo ejecutado realmente en este entorno. Lo que depende de hardware ausente se indica como **NO VERIFICADO**. Las credenciales reales del administrador no aparecen en este informe ni en ningún archivo del repositorio.
 

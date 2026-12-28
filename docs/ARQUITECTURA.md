@@ -1,4 +1,4 @@
-# Arquitectura de Par2 RVC (1.0.0-beta.2)
+# Arquitectura de Par2 RVC (1.0.0-beta.3)
 
 Par2 RVC es una aplicación de escritorio **Tauri 2** con interfaz **React 19 + TypeScript + Vite** y backend **Rust** (edición 2021). El procesamiento pesado (RVC, HuBERT, AstraF0, FAISS, Piper) se ejecuta en un runtime Python 3.12 aislado dentro de `engines/runtime`; la aplicación no simula ninguna etapa.
 

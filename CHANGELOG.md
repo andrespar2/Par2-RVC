@@ -2,9 +2,10 @@
 
 Todas las fechas en UTC. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versionado semántico.
 
-## [No publicada] – Rama `fix/tts-realtime-audio-optimization` (2026-12-28)
+## [1.0.0-beta.3] – 2026-12-28
 
-Cambios en revisión sobre `1.0.0-beta.2`; no integrados en `main` ni publicados. Detalle en
+Versión de corrección y optimización sobre `1.0.0-beta.2` (que se conserva junto con `1.0.0` y
+`v1.0.0-beta.1`). Incluye la rama `fix/tts-realtime-audio-optimization`. Detalle técnico en
 [docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_REAL.md).
 
 ### Corregido

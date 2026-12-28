@@ -1,7 +1,7 @@
 # Construye el paquete portable de Par2 RVC para Windows x64.
-# Uso: powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 [-Version 1.0.0-beta.2] [-SkipBuild] [-SkipZip] [-CompressionLevel 1]
+# Uso: powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 [-Version 1.0.0-beta.3] [-SkipBuild] [-SkipZip] [-CompressionLevel 1]
 param(
-    [string]$Version = "1.0.0-beta.2",
+    [string]$Version = "1.0.0-beta.3",
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
     [switch]$SkipBuild,
     [switch]$SkipZip,

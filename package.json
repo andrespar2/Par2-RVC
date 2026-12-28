@@ -1,7 +1,7 @@
 {
   "name": "par2-rvc",
   "private": true,
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "description": "Estudio de voces con IA: entrenamiento y conversión RVC, TTS, audio y administración local. Windows x64.",
   "type": "module",
   "scripts": {

@@ -1,6 +1,6 @@
 [package]
 name = "par2-rvc"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 description = "Par2 RVC - Estudio de voces con IA (RVC, TTS, audio y administracion local)"
 authors = ["andrespar2"]
 edition = "2021"

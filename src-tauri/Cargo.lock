@@ -2764,7 +2764,7 @@ dependencies = [
 
 [[package]]
 name = "par2-rvc"
-version = "1.0.0-beta.2"
+version = "1.0.0-beta.3"
 dependencies = [
  "anyhow",
  "argon2",

@@ -1,4 +1,4 @@
-# Solución de problemas — Par2 RVC 1.0.0-beta.2
+# Solución de problemas — Par2 RVC 1.0.0-beta.3
 
 **Desarrollado por: andrespar2**
 
@@ -77,4 +77,4 @@
 
 ## Dónde reportar
 
-Incluye versión (`1.0.0-beta.2`), hardware (CPU/GPU/RAM), pasos, mensaje exacto y registros relevantes. **No adjuntes contraseñas, tokens, archivos de seguridad (`admin.dat`, `activation.dat`, `anchor.dat`) ni audios personales.**
+Incluye versión (`1.0.0-beta.3`), hardware (CPU/GPU/RAM), pasos, mensaje exacto y registros relevantes. **No adjuntes contraseñas, tokens, archivos de seguridad (`admin.dat`, `activation.dat`, `anchor.dat`) ni audios personales.**

@@ -36,14 +36,15 @@ sobrescribir trabajo ajeno.
 - **Tecnologías:** Rust (Tauri 2), React 19 + TypeScript 5.9 + Vite 8, SQLite WAL, Python 3.12
   aislado (RVC WebUI `918fd76` MIT, PyTorch 2.4.1+cpu, AstraF0, HuBERT, FAISS, Piper 1.9),
   CPAL/Rubato, `sysinfo`, Argon2id + DPAPI, ffmpeg.
-- **Estado:** **`1.0.0-beta.2` publicada como prerelease** (tag `v1.0.0-beta.2` → merge commit
-  `a00ac84` en `main`; release id `501324575`). Versión `1.0.0` y etiqueta `v1.0.0-beta.1`
-  (`f0219da`) conservadas intactas.
+- **Estado:** **`1.0.0-beta.3` integrada en `main` y en preparación de release** (merge
+  `5ca9a7c` de `fix/tts-realtime-audio-optimization`; tag/release en publicación). Se conservan
+  intactas las versiones anteriores: `1.0.0`, `v1.0.0-beta.1` (`f0219da`) y `v1.0.0-beta.2`
+  (tag `v1.0.0-beta.2` → `a00ac84`; release id `501324575`).
 - **Última actualización:** 2026-12-28.
-- **Último commit relevante:** `a00ac84` (merge de `fix/auditoria-beta2` en `main`, etiquetado);
-  tras él solo hay un commit de documentación con la verificación del release.
-- **Tarea en curso:** ninguna pendiente de la entrega beta.2; ver sección P para el estado final
-  y siguientes pasos opcionales.
+- **Último commit relevante:** `5ca9a7c` (merge de `fix/tts-realtime-audio-optimization` en
+  `main`) más el commit de versión/notas `1.0.0-beta.3`.
+- **Tarea en curso:** publicación y verificación de `v1.0.0-beta.3` (portable, release,
+  comprobaciones); ver secciones R y P y `docs/TTS_TIEMPO_REAL.md`.
 
 ## C. Descripción general
 
@@ -146,7 +147,7 @@ flowchart LR
 | `engines/worker/probe.py` | DirectML solo con `PAR2RVC_PROBE_DIRECTML=1`. |
 | `tools/uploader/` | Crate Rust separado para subir assets de release (`par2-upload-asset.exe`). |
 | `scripts/publish_release.ps1` | Compila/usar `tools/uploader`; publica ZIP + SHA256SUMS. |
-| `scripts/build_portable.ps1` | Default `1.0.0-beta.2`; LEEME con activación/admin y crédito. |
+| `scripts/build_portable.ps1` | Default `1.0.0-beta.3`; LEEME con activación/admin y crédito. |
 | `tests/e2e/ui-smoke.mjs` | E2E 20 pasos con admin/activación, sin GitHub. |
 | `tests/e2e/portable-check.mjs` | Verificación portable; activa seguridad temporal propia. |
 | `AUDITORIA_INICIAL.md`, `PROJECT_STATUS.md`, `TEST_REPORT.md`, `CHANGELOG.md`, `README.md`, `CONTEXT.md` | Documentación viva. |
@@ -162,7 +163,7 @@ flowchart LR
 - Motor: Python 3.12 standalone, PyTorch 2.4.1+cpu, torchvision/audio, transformers 4.49,
   FAISS CPU, librosa, AstraF0, HuBERT, Piper 1.9.2, ffmpeg/ffprobe en `engines/runtime`.
 - Publicación: `tools/uploader` (reqwest, rustls, tokio, serde_json) — fuera de la app.
-- Versiones: Cargo `1.0.0-beta.2`; package.json/lock `1.0.0-beta.2`; tauri.conf `1.0.0-beta.2`.
+- Versiones: Cargo `1.0.0-beta.3`; package.json/lock `1.0.0-beta.3`; tauri.conf `1.0.0-beta.3`.
 
 ## G. Instalación, compilación y pruebas
 
@@ -176,8 +177,8 @@ cargo test --release --lib --features custom-protocol --manifest-path src-tauri\
 cargo fmt --manifest-path src-tauri\Cargo.toml -- --check
 npm test
 engines\runtime\python\python.exe -m unittest discover -s engines\worker\tests -v
-powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0.0-beta.2
-powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.0.0-beta.2 -NotesFile release\RELEASE_NOTES.md -Prerelease
+powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0.0-beta.3
+powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.0.0-beta.3 -NotesFile release\RELEASE_NOTES.md -Prerelease
 ```
 
 E2E requiere app abierta con `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`

@@ -1,4 +1,4 @@
-# Pruebas — Par2 RVC 1.0.0-beta.2
+# Pruebas — Par2 RVC 1.0.0-beta.3
 
 **Desarrollado por: andrespar2**
 
@@ -107,7 +107,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'training_w
 ## 7. Paquete portable
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0.0-beta.2 -SkipBuild -CompressionLevel 1
+powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0.0-beta.3 -SkipBuild -CompressionLevel 1
 ```
 
 - Extraer el ZIP a una carpeta temporal, lanzar `Par2-RVC.exe` con `PAR2RVC_SECURITY_DIR` temporal vacío y CDP 9222.

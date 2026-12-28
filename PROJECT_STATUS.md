@@ -2,7 +2,9 @@
 
 **Última actualización:** 2026-12-28 (UTC).
 
-**Versión publicada (prerelease):** `1.0.0-beta.2` (tag `v1.0.0-beta.2` → `a00ac84`; rama integrada `fix/auditoria-beta2`).
+**Versión en publicación (prerelease):** `1.0.0-beta.3` (merge `5ca9a7c` en `main`, rama integrada `fix/tts-realtime-audio-optimization`; tag/release en curso).
+
+**Versión publicada previa (prerelease):** `1.0.0-beta.2` (tag `v1.0.0-beta.2` → `a00ac84`; release id `501324575`).
 
 **Versión publicada de referencia:** `1.0.0` (etiqueta/release conservados; etiqueta `v1.0.0-beta.1` → `f0219da`).
 

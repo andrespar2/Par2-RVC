@@ -1,4 +1,4 @@
-# Guía de uso — Par2 RVC 1.0.0-beta.2
+# Guía de uso — Par2 RVC 1.0.0-beta.3
 
 **Desarrollado por: andrespar2**
 
