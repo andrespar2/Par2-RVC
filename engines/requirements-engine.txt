@@ -1,0 +1,39 @@
+# Dependencias del motor de IA de Par2 RVC (Windows x64, Python 3.12)
+# Basado en requirments_cpu_py312.txt de RVC-Project/Retrieval-based-Voice-Conversion-WebUI
+# (commit 918fd76) usando indices oficiales de PyPI y PyTorch.
+--extra-index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://pypi.org/simple
+
+torch==2.4.1+cpu
+torchaudio==2.4.1+cpu
+torchvision==0.19.1+cpu
+torch-directml==0.2.5.dev240914; platform_system == "Windows"
+
+setuptools>=75.0,<81
+wheel>=0.45,<1
+packaging>=24.0
+
+av>=15.1.0,<16
+einops>=0.8.0,<1
+faiss-cpu>=1.13.0,<2
+ffmpeg-python>=0.2.0,<1
+librosa>=0.10.2,<0.11
+numba>=0.60,<1
+threadpoolctl>=3.5,<4
+matplotlib>=3.8.2,<4
+networkx>=3.2.0,<4
+numpy>=1.26.4,<2
+
+onnxruntime-directml>=1.24.4,<2; platform_system == "Windows"
+coloredlogs>=15.0,<16
+opencv-python-headless>=4.10.0,<5
+PyYAML>=6.0
+scikit-learn>=1.6.0,<2
+scipy>=1.13.1,<2
+soundfile>=0.13.0,<1
+tensorboard>=2.19.0
+tqdm>=4.67.0,<5
+transformers>=4.49.0,<4.50
+
+# TTS neuronal local (Piper 1.9+, CLI `piper` y modulo `piper`). Usa onnxruntime CPU.
+piper-tts==1.9.2

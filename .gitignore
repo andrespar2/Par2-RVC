@@ -1,0 +1,41 @@
+# Node / frontend
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
+**/*.rs.bk
+
+# Motor de IA (binarios y pesos descargados; se reconstruyen con scripts/setup_engine.ps1)
+engines/runtime/
+engines/rvc/assets/hubert_base/
+engines/rvc/assets/pretrained/
+engines/rvc/assets/pretrained_v2/
+engines/rvc/assets/weights/
+engines/rvc/assets/indices/
+engines/rvc/assets/pymss_weights/
+engines/rvc/assets/*.pt
+engines/rvc/assets/*.pth
+engines/rvc/logs/
+engines/rvc/mute.zip
+engines/rvc/runtime/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Datos locales y artefactos
+*.log
+.env
+.env.*
+/portable/
+/release/
+/test-output/
+/tmp/
+*.tmp
+*.part
+par2rvc-data/
