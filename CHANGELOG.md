@@ -2,6 +2,47 @@
 
 Todas las fechas en UTC. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versionado semántico.
 
+## [1.0.0-beta.2] — 2026-12-28
+
+Versión de corrección sobre `1.0.0` (la etiqueta `v1.0.0` y su release se conservan intactos; `v1.0.0-beta.1` queda como referencia del commit original).
+
+### Añadido
+
+- **Administración local discreta:** panel privado accesible con `Ctrl+Alt+Shift+A` o triple clic en la versión/Acerca de. No aparece en la navegación. Incluye inicialización local del administrador (primera vez), inicio/cierre de sesión, cambio de contraseña, lista de procesos secundarios y estado de activación.
+- **Seguridad de credenciales:** contraseña del administrador almacenada solo como hash **Argon2id** (64 MiB, t=3, p=1) con sal aleatoria, dentro de un archivo cifrado con **DPAPI** de Windows; sesiones en memoria con caducidad de 30 minutos; bloqueo de 300 s tras 5 intentos fallidos. Las credenciales iniciales no se incluyen en código, documentación, logs ni artefactos: se introducen en la inicialización local.
+- **Activación temporal offline:** activar, renovar y desactivar por días (7, 15, 30, 60, 90, 180, 365 o entero personalizado 1–3650); fechas de inicio/vencimiento y tiempo restante; estado `unactivated | active | expired | inactive | corrupt | clock_rollback`; ancla de tiempo con revisión monotónica; detección de restauración de archivos antiguos y de retroceso de reloj; recuperación solo por el administrador. Al vencer o desactivarse se bloquea la aplicación con una pantalla específica y **se conservan todos los datos del usuario**; los comandos protegidos del backend también rechazan operaciones.
+- **Crédito oficial:** «Desarrollado por: andrespar2» en la barra lateral, pantalla de activación y Acerca de.
+- **Progreso real de entrenamiento:** `engines/rvc/train/train.py` emite eventos estructurados `PAR2_PROGRESS` (inicio/fin de época, batches con pérdidas reales, checkpoint, reanudación, ya entrenado, fin). El worker los traduce, Rust los agrega por etapas y persiste **fases** (`phases_json`, migración SQLite v5) que la interfaz muestra por separado. El ETA solo se calcula con avance real. El 100 % no se muestra mientras el trabajo sigue activo.
+- **Pruebas nuevas:** unitarias Rust de procesos (timeout, captura, árbol), seguridad (login/bloqueo, vencimiento/renovación, corrupción/rollback, reglas) y migración v5; E2E sin GitHub con alta de administrador desde la UI, cambio de contraseña, activación, vencimiento, desactivación, renovación y bloqueo de backend; `TEST_REPORT.md` y `CONTEXT.md`.
+
+### Corregido
+
+- **Progreso congelado en 0 % durante la época:** antes solo se reconocía el fin de época; ahora se usa telemetría real del motor en cada batch y los checkpoints.
+- **Cancelación con `taskkill.exe`:** eliminado de Rust, del worker Python y del tiempo real. La cancelación usa Job Objects/WinAPI en el worker y terminación de árbol con `sysinfo` en Rust, con respaldo acotado si el worker no responde. Se corrigió además la cancelación que podía seguir hacia las etapas de exportación/índice.
+- **Deadlock del entrenamiento al arrancar desde la app:** el hilo lector de `sys.stdin` en Windows retenía el GIL mientras esperaba en la tubería de entrada y bloqueaba la importación de PyTorch, dejando el trabajo en «Iniciando motor» indefinidamente. Ahora el worker sondea la entrada con `PeekNamedPipe` (no bloqueante) y solo lee cuando hay datos.
+- **Porcentaje al cancelar y cierre del worker:** al cancelar, el evento `cancelled` reescribía el progreso con la base de la etapa (retroceso de 54 % a 36 %). Ahora se conserva el último progreso real y las fases canceladas mantienen su avance; además, 400 ms después del evento de cancelación Rust termina proactivamente el árbol del worker si sigue vivo, dejando 0 procesos Python en ~1,2 s.
+- **Protección del administrador:** un `admin.dat` existente pero dañado ya no permite re-inicializar silenciosamente la contraseña; exige recuperación manual local.
+- **Reanudación tras completar épocas:** se conserva el respaldo que reconstruye el modelo de inferencia desde el último checkpoint si RVC responde «Already trained»; el estado y las fases se informan correctamente.
+- **Procesos sin control ni tiempos máximos:** nuevo gestor central (`process.rs`) con registro (id, nombre, función, PID, estado, fechas, código de salida, error), captura de stdout/stderr, `CREATE_NO_WINDOW`, timeouts y limpieza al cerrar la aplicación. Integrado en sonda, inspección de modelos, `ffmpeg`/`ffprobe`, conversión RVC, TTS (SAPI/Piper), tiempo real, entrenamiento y `nvidia-smi`.
+- **PowerShell sin límites:** solo se usa para SAPI, con `-NoProfile -NonInteractive`, timeout (30 s voces / 120 s síntesis) y caché de voces para no lanzarlo en cada carga de la página TTS.
+- **Sonda inicial lenta:** la sonda ya no inicializa DirectML en el arranque (era experimental y podía tardar decenas de segundos); DirectML solo se sondea al actualizar manualmente la sonda o en modo GPU explícito.
+- **Hilos de tiempo real:** el worker queda registrado, se termina su árbol al detener o fallar, y los bucles de espera tienen límites y condiciones de salida.
+- **Funciones auxiliares y dependencias:** retiradas `reqwest`, `sha1`, `keyring` y `urlencoding` del binario; el uploader de releases es ahora un crate separado (`tools/uploader`). La sincronización GitHub (panel, cola, tokens, worker automático) se eliminó por completo de la aplicación.
+
+### Cambios
+
+- **Sin GitHub dentro de la app:** desaparecen la página homónima, icono, tipos, API, comandos, tablas en uso y textos asociados. GitHub se usa solo para el repositorio y los releases. Las tablas `sync_queue`/`sync_history` de bases existentes se conservan sin uso para no romper bases de datos anteriores; no se borran datos.
+- **Base de datos:** migración v5 añade `phases_json` a `training_jobs`; el resto de datos de usuario (personajes, modelos, datasets, grabaciones, TTS, entrenamientos) se conserva.
+- **Documentación:** README, arquitectura, uso, instalación, pruebas, solución de problemas, estado del proyecto y contexto técnico actualizados; se retira `docs/GITHUB_SYNC.md`.
+
+### Compatibilidad y limitaciones conocidas
+
+- Compatible con almacenes y modelos de `1.0.0` (migración automática al abrir).
+- Sin GPU NVIDIA/CUDA en el entorno de pruebas: **CUDA y DirectML físico quedan NO VERIFICADOS**.
+- Sin cable virtual VB-CABLE: **enrutado a micrófono virtual físico NO VERIFICADO**.
+- La protección offline (DPAPI + ancla + revisiones) eleva el coste de manipulación casual, pero **no es inviolable** frente a control del ejecutable, del reloj o de la cuenta de Windows.
+- En CPU el entrenamiento es lento; el progreso y los tiempos mostrados son reales.
+
 ## [1.0.0] — 2026-12-27
 
 Primera versión funcional de Par2 RVC: estudio de voces con IA para Windows x64.

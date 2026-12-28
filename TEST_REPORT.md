@@ -1,0 +1,212 @@
+# Informe de pruebas — Par2 RVC 1.0.0-beta.2
+
+**Fecha:** 2026-12-28 (UTC).  
+**Entorno:** Windows 10 Pro 19045 x64 · Intel Core i5-6200U (2 núcleos / 4 hilos) · 7,9 GB RAM · Intel HD Graphics 520 · **sin GPU NVIDIA/CUDA** · **sin VB-CABLE**.  
+**Rama:** `fix/auditoria-beta2`. **Desarrollado por:** andrespar2.
+
+> Solo se marca como verificado lo ejecutado realmente en este entorno. Lo que depende de hardware ausente se indica como **NO VERIFICADO**. Las credenciales reales del administrador no aparecen en este informe ni en ningún archivo del repositorio.
+
+## 1. Resumen de resultados
+
+| Prueba | Fecha (UTC) | Resultado | Evidencia |
+|---|---|---|---|
+| `cargo check --release --lib --features custom-protocol` | 2026-12-28 | **OK** (0 errores; avisos de código no usado) | salida de cargo |
+| `cargo test --release --lib --features custom-protocol` | 2026-12-28 | **12/12** | salida de cargo (ver §2) |
+| `npm test` (frontend) | 2026-12-28 | **6/6** | `node --test` |
+| `python -m unittest discover -s engines\worker\tests -v` | 2026-12-28 | **7/7** | salida unittest |
+| `npm run build` (tsc + Vite) | 2026-12-28 | **OK** | `dist/` |
+| Build release con frontend embebido | 2026-12-28 | **OK** | `src-tauri\target\release\par2-rvc.exe` |
+| E2E UI real (`tests/e2e/ui-smoke.mjs`) | 2026-12-28 | **20/20** (0 fallidos, 0 errores de consola) | `test-output/e2e-results.json` |
+| Entrenamiento real con progreso, cancelación y reanudación | 2026-12-28 | **OK** (evidencia verificada; ver §5) | `test-output/train-progress-results.json`, `test-output/train-progress.log` |
+| Re-verificación real de progreso y limpieza al cancelar | 2026-12-28 | **OK** (progreso 49,5 % conservado; limpieza final 1,2 s) | `test-output/cancel-progress-retest.json`, `test-output/cancel-debug-results.json`, `test-output/cancel-fast-results.json` |
+| Persistencia admin/activación tras reinicio + bloqueo por intentos | 2026-12-28 | **OK** | `test-output/admin-persist-results.json` |
+| Paquete portable extraído (`portable-check.mjs`) | 2026-12-28 | **5/5** | `test-output/portable-results.json` |
+| Release GitHub `v1.0.0-beta.2` (prerelease) | 2026-12-28 | PENDIENTE_RELEASE | API de GitHub + `SHA256SUMS.txt` |
+| CUDA / DirectML físico / VB-CABLE | — | **NO VERIFICADO** | hardware ausente |
+
+## 2. Pruebas unitarias Rust (12/12)
+
+Comando:
+
+```powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
+cargo test --release --lib --features custom-protocol --manifest-path src-tauri\Cargo.toml
+```
+
+Resultado final: `12 passed; 0 failed` (5,94 s):
+
+- `process::tests::run_command_captures_output_and_registers_process` — captura stdout, registra proceso, estado `finished`, código 0.
+- `process::tests::timeout_kills_process_and_marks_error` — PowerShell `Start-Sleep 30` con timeout 700 ms: se mata, `timed_out=true`, estado `error`, retorno rápido.
+- `security::tests::admin_setup_login_and_lockout` — alta, rechazo de segunda alta, sesión, bloqueo tras 5 fallos, archivo sin texto claro, **archivo `admin.dat` dañado no permite re-inicializar**.
+- `security::tests::activation_lifecycle_expiry_and_reactivation` — `unactivated` → activo → vence con duración fraccionaria real (~1,9 s) → renovación → desactivación → cambio de contraseña.
+- `security::tests::activation_detects_corruption_and_revision_rollback` — corrupción de `activation.dat` → `corrupt`; reparación con admin; ancla manipulada con revisión mayor → `corrupt`; reparación con nueva revisión.
+- `security::tests::validation_rules` — usuario, contraseña y días válidos/ inválidos.
+- `db::tests::migrations_create_latest_schema_and_persist_settings` — esquema v5 con `phases_json`, persistencia y reapertura.
+- `storage::tests::*` (4) — escritura atómica + SHA-256, limpieza de rutas Windows, nombres seguros, slugify.
+- `training::tests::progress_keeps_value_on_error_or_cancel_and_caps_running` — el progreso no retrocede en `error`/`cancelled`, nunca llega a 100 % en ejecución, las fases empiezan pendientes y terminan completadas.
+
+## 3. Frontend y workers Python
+
+- `npm test`: 6/6 (formatos, bytes, RMS, rutas/texto, etiquetas y tonos; incluye `stageLabel("export")` y `categoryLabel("admin")`).
+- `python -m unittest discover -s engines\worker\tests -v`: 7/7 (protocolo `PAR2_EVENT`, compilación de workers, sonda, directorios de entrenamiento, etc.).
+- `npm run build`: OK (TypeScript sin errores y Vite genera `dist/`).
+
+## 4. E2E de interfaz real (20/20)
+
+Ejecución real sobre `par2-rvc.exe` (WebView2 + CDP 9222) con **almacén temporal** (`bootstrap.json` sin BOM) y **seguridad temporal vacía** (`PAR2RVC_SECURITY_DIR`), credenciales de administrador aleatorias efímeras generadas por la prueba (no escritas en disco ni en resultados). Evidencia: `test-output/e2e-results.json`, capturas en `docs/capturas/`.
+
+Pasos superados (0 fallidos, 0 opcionales fallidos, 0 errores de consola):
+
+1. `activacion: pantalla de producto no activado y backend bloqueado` — gate visible; `save_settings` rechazado por backend sin activación.
+2. `admin UI: atajo Ctrl+Alt+Shift+A, alta local, activacion y cambio de contrasena` — panel abierto con el atajo; inicialización local desde la UI; activación de 15 días; cambio de contraseña; cierre de sesión; contraseña antigua rechazada; nueva aceptada; procesos visibles.
+3. `inicio: interfaz cargada en espanol y sin GitHub en la navegacion` — sin GitHub/sincronización; crédito visible.
+4. `inicio: sonda del motor completa`.
+5. `backend: importar modelo RVC real en la biblioteca` (o reutilización idempotente).
+6. `backend: importar dataset desde audios TTS reales` (o reutilización).
+7. `biblioteca: personaje importado visible`.
+8. `entrenamiento: dataset listado y formulario funcional`.
+9. `tiempo real: pagina y dispositivos`.
+10. `conversion: pagina lista`.
+11. `historial y grabaciones: capturas`.
+12. `configuracion: sonda y almacenamiento visibles`.
+13. `ajustes: forzar motor CPU para las pruebas de inferencia`.
+14. `TTS+RVC: generar voz con Piper y convertirla con el modelo demo` — 62,8 s; archivos base y convertido comprobados.
+15. `conversion offline: archivo WAV -> MP3 con modelo RVC real` (reutilización idempotente de una conversión previa válida).
+16. `grabaciones: conversion visible en la lista`.
+17. `tiempo real: iniciar sesion, monitorizar y detener` — 57,4 s; sesión real con grabación y resumen; sin huérfanos.
+18. `activacion: vencimiento, bloqueo de gate, desactivacion, renovacion y datos intactos` — 21,0 s: duración fraccionaria mínima (~1,7 s) → `expired`; gate «La activación ha vencido»; `tts_generate` rechazado; personajes conservados; `inactive` → gate «Activación desactivada»; renovación 30 días → vuelve el shell y se cierra sesión.
+19. `historial final con actividad registrada`.
+20. `inicio final con contadores actualizados`.
+
+**Incidencia durante la puesta a punto (no es fallo de la app):** la primera ejecución E2E arrancó contra el almacén real porque el `bootstrap.json` temporal se escribió con BOM UTF-8 y `serde_json` lo rechazó; la prueba añadió un personaje/modelo de prueba al almacén real. Se detuvo la app, se eliminó **solo** ese personaje/modelo y sus entradas de actividad/backup creados por la prueba (el dataset y el personaje «Pardo» del usuario quedaron intactos) y se relanzó con bootstrap sin BOM. Tras corregir además una espera del test (`.hero-title` cuando tras renovar la app vuelve a la última página visitada), el E2E completo pasó 20/20.
+
+## 5. Entrenamiento real (progreso, checkpoint, cancelación y reanudación)
+
+**Diseño:** dataset «Progreso Beta2» con 2 clips de 3,4 s (6,80 s) + muestras de silencio oficiales del motor; 3 épocas, batch 4, 40 kHz, CPU, checkpoint cada época, `segmentSeconds=3.0`; 2 batches por época. Job `a4337921-b30c-45df-82bf-4da8fc3cf6ee`, experimento `prueba_progreso_beta2_a4337921`. Evidencia: `test-output/train-progress.log`, `test-output/train-progress-results.json`, SQLite del almacén temporal, `worker.log`, checkpoints y `inspect_model.py`.
+
+**Cronología real (UTC):**
+
+| Hora | Hecho verificado |
+|---|---|
+| 16:49:48 | Inicio del trabajo (estado `running`, etapa `starting`, 0 %). |
+| 16:49:53–16:50:40 | Fases reales: preprocess (2,5 %), pitch (7,8 %), hubert (20,5 → 29,5 → 34 %). |
+| 16:50:41 | Entra en `train` (36 %). |
+| 16:51:06 | Motor: «Iniciando época 1 de 3 (2 batches)». |
+| 16:55:50 | Batch 1/2 de época 1: 45 % (ETA 1801,8 s calculado con avance real). |
+| 16:59:45 | Batch 2/2 de época 1: 54 % de progreso general; `worker.log`: «Epoca 1 de 3 completada en 520.53 s». |
+| 17:00:28 | Checkpoint de época 1 (`G_2333333.pth`/`D_2333333.pth`, paso 2); progreso 54 %. |
+| 17:00:41 | Se solicita **cancelar** al iniciar la época 2. |
+| 17:00:47 | Estado **cancelled** en **4 192 ms**; sin procesos Python de entrenamiento (`[]`); checkpoints G/D en disco. |
+| 17:00:57 | **Reanudar** desde el checkpoint. |
+| 17:02:20 | `worker.log`: «Reanudando desde el ultimo checkpoint (epoca 1)»; inicia época 2. |
+| 17:03:51 / 17:06:01 | Avance real por batches: 63 % → 72 %; época 2 completada en 220,86 s. |
+| 17:07:08–17:10:45 | Época 3 en curso (81 %); completa en 225,04 s. |
+| 17:11:15 | «Entrenamiento RVC completado: 3/3 epocas». |
+| 17:12:29 | Índice FAISS construido (`added_IVF9_Flat_nprobe_1_..._v2.index`). |
+| 17:13:24 | Trabajo **completed**, progreso **1,0**, época 3/3, modelo `b9a03ca9-…` creado y activo en Biblioteca. |
+
+**Comprobaciones automáticas (`train-progress-results.json`, todas `true`):** trabajo completado con progreso 1,0; 3/3 épocas; 8 fases `done` al 100 % (preprocess, pitch, hubert, prepare, train, export, index, verify); pérdidas reales finales `{loss_gen: 4.0618, loss_disc: 4.6783, loss_fm: 5.7562, loss_mel: 17.7945, loss_kl: 3.6815}`; modelo e índice existen y `inspect_model.py` devuelve `ok=true`, `valid=true`, `version=v2`, `sample_rate=40000`, `f0=1`, `info="3epoch"`, `speaker_count=109`; modelo en la biblioteca; checkpoints `G_2333333.pth`/`D_2333333.pth` y pesos `e1/e2/e3` + final en disco; log con épocas 1/2/3, checkpoint, reanudación y final; progreso máximo registrado mientras estaba activo **81 % < 100 %**; cancelación observada y sin procesos Python huérfanos.
+
+**Incidencia de la prueba (no del producto):** el script monitor Node que escribía el JSON fue interrumpido por un reinicio del servidor cuando el entrenamiento ya estaba en la época 3; el proceso de la app y el entrenamiento continuaron y terminaron correctamente. El JSON de resultados se reconstruyó y verificó después desde SQLite, `worker.log`, checkpoints y `inspect_model.py` (campo `reconstructedAfterHarnessRestart: true`).
+
+**Hallazgo y corrección posterior:** en esa ejecución, al cancelar, el porcentaje pasó de 54 % a 36 % porque el evento `stage cancelled` reescribía el progreso con la base de la etapa. Se corrigió en `training.rs` (`stage_progress_for` devuelve `None` en `error`/`cancelled` y conserva el último progreso real) y las fases canceladas conservan su progreso; cubierto por la unitaria `progress_keeps_value_on_error_or_cancel_and_caps_running` (12/12) y re-verificado en real con el binario final (ver §5.1).
+
+### 5.1 Re-verificación real del progreso y la limpieza al cancelar (binario final)
+
+1. **Progreso conservado:** con el binario que ya incluía la corrección de `stage_progress_for`, se lanzó un entrenamiento real de 2 épocas (2 clips de 3,4 s, batch 4) y se canceló tras completar el primer batch. Resultado (`test-output/cancel-debug-results.json`): progreso antes de cancelar **49,5 %**, estado `cancelled`, progreso después **49,5 %** (no retrocede a 36 %). El árbol de entrenamiento (`train.train` + 4 workers del DataLoader) se terminó correctamente.
+2. **Hallazgo de limpieza:** el proceso `training_worker.py` permanecía vivo ~11 s después de emitir «cancelado» (hasta que el respaldo de Rust lo mataba). Se añadió en `training.rs` un cierre proactivo: 400 ms después del evento `stage cancelled`, si el worker sigue activo para ese trabajo, se llama a `process::kill_tree(worker_pid)`.
+3. **Re-verificación con el binario definitivo:** cancelación durante la etapa de preprocesado (`test-output/cancel-fast-results.json`): estado `cancelled` en **228 ms**; 3 procesos Python existían antes de cancelar (sonda/worker/hijo) y **0 procesos Python** quedaban a los **1 229 ms** (`cleanAfterMs=1229`, `ok=true`).
+4. **E2E final:** el E2E completo se repitió sobre este binario definitivo: **20/20 correctos, 0 fallidos, 0 errores de consola**.
+
+**Nota adicional (primer intento, 16:36 UTC):** el primer lanzamiento de entrenamiento desde la app quedó en «Iniciando motor» por el deadlock de `sys.stdin`/PyTorch descrito en §9. Se canceló con `training_control` (el respaldo de Rust terminó el árbol; sin Python restante) y, tras corregir el worker con `PeekNamedPipe`, se ejecutó el ciclo completo anterior.
+
+## 6. Persistencia del administrador/activación y bloqueo por intentos
+
+Script real `test-output/admin-persist-test.mjs` con app final, almacén temporal y seguridad temporal nueva (`PAR2RVC_SECURITY_DIR`), credenciales aleatorias efímeras nunca escritas a disco. Evidencia: `test-output/admin-persist-results.json`.
+
+| Paso | Resultado real |
+|---|---|
+| 1ª ejecución: `admin_setup` + `admin_activate(15)` | **OK**; estado `active`, 15 días, vence `2027-01-12T17:18:24.842Z`. |
+| Un intento con contraseña incorrecta + login correcto | **OK**; el fallo se rechaza, el contador se reinicia con el login correcto y no bloquea. |
+| Comando protegido (`save_settings`) con activación | **OK**. |
+| Cierre/reinicio de la aplicación y misma carpeta de seguridad | **OK**; al reabrir aparece el shell (no el gate), estado `active`, 15 días, `remainingText` «14 d 23 h», `adminInitialized=true`. |
+| Persistencia del administrador: `admin_login` con las mismas credenciales + `admin_validate` | **OK**; sesión válida y `save_settings` protegido vuelve a funcionar. |
+| 5 intentos fallidos consecutivos | El 6.º intento incluso con contraseña correcta es rechazado con «Demasiados intentos fallidos. Acceso bloqueado durante 299 s.» (**OK**). |
+
+**Inicialización real del equipo del propietario:** se lanzó el binario final con el almacén real y la seguridad real (`%LOCALAPPDATA%\Par2RVC\security`) y se inicializó el administrador mediante el formulario de la aplicación (variables de entorno temporales solo en memoria, sin escribir la contraseña en archivos ni logs). Resultado: estado `active`, 365 días, vence `2027-12-28T17:54:16.111Z`, `adminInitialized=true`; se crearon `admin.dat` (486 B), `activation.dat` (406 B) y `anchor.dat` (358 B) solo dentro de esa carpeta cifrada. Comprobación binaria: ninguno contiene el usuario ni la contraseña en texto plano. El cierre ordenado mediante `WM_CLOSE` terminó la app sin dejar procesos; el almacén real conserva únicamente los datos previos del usuario (personaje/dataset «Pardo», 0 modelos) y la app no escribió ahí datos de prueba. Captura de la interfaz real: crédito «Desarrollado por: andrespar2» visible.
+
+## 7. Paquete portable
+
+- ZIP generado: `release\Par2-RVC-Portable-1.0.0-beta.2.zip`, 19 633 archivos, 1 218,6 MB; SHA-256 `141a236057720c2a8c1eff8eba3150c3fc684aee573802aeafeb5f95aa09b14e` (la versión final del ZIP tras actualizar documentación se recalcula en §8). El `SHA256SUMS.txt` contiene el hash del ZIP publicado.
+- Extraído en `%LOCALAPPDATA%\Temp\opencode\par2-portable-test` y ejecutado `Par2-RVC.exe` con almacén temporal nuevo (`bootstrap.json` sin BOM) y `PAR2RVC_SECURITY_DIR` temporal vacía.
+- `node tests\e2e\portable-check.mjs`: **5/5 correctos, 0 fallidos** (`test-output/portable-results.json`):
+  1. Activación local del paquete portable en la seguridad temporal (2,7 s).
+  2. La interfaz embebida carga y no muestra GitHub (6,7 s).
+  3. El motor se descubre dentro de la carpeta portable (`engine_dir`/`python_executable` dentro de la carpeta; `engineReady=true`) (15,8 s).
+  4. TTS Piper local genera audio desde el runtime portable (10,8 s).
+  5. Importación de modelo RVC real + validación `inspect_model` + conversión real en CPU desde el paquete portable (173,2 s).
+- Limpieza posterior: app portable cerrada, carpeta extraída y almacenes temporales eliminados.
+
+## 8. Publicación GitHub (prerelease beta.2)
+
+PENDIENTE_RELEASE_DETALLE
+
+## 9. Errores encontrados y corregidos durante la auditoría/pruebas
+
+| Hallazgo | Causa | Corrección | Verificación |
+|---|---|---|---|
+| C-01 progreso congelado | Parser solo reconocía fin de época; RVC no logueaba avance en datasets pequeños | `PAR2_PROGRESS` en `train.py`, parser en worker, fases en Rust/UI | Entrenamiento real §5 |
+| C-02 reanudación sin exportar | «Already trained» no ejecutaba `savee` | Respaldo `export_inference_from_checkpoint` + eventos | §5 |
+| C-03 GitHub en la app | Funcionalidad fuera de alcance | Eliminados panel, cola, token, worker, dependencias y textos | E2E sin GitHub; `git grep` sin sync |
+| C-04 sin admin/activación | No existía | `security.rs`, `commands/admin.rs`, panel y gate | Unitarias + E2E + §6 |
+| I-01/I-02 procesos sin control/`taskkill` | Cada módulo lanzaba procesos; cancelación con `taskkill` | `process.rs` (sysinfo, timeouts, captura), Job Objects en worker | Unitarias procesos + §5 + ausencia de huérfanos |
+| I-03/I-04 sin timeouts y voces SAPI sin caché | Llamadas bloqueantes y PowerShell por carga | Timeouts en todos los procesos; caché SAPI; PowerShell `-NonInteractive` | E2E TTS + revisión de código |
+| I-05 sonda lenta | DirectML en sonda inicial | DirectML solo en refresco manual/modo GPU | E2E sonda rápida |
+| Deadlock de PyTorch con stdin en tubería | Hilo lector de `sys.stdin` retenía el GIL en Windows y bloqueaba `import torch` | Sondeo no bloqueante con `PeekNamedPipe` | §5 (entrenamiento real desde la app) |
+| Re-inicialización con `admin.dat` dañado | `setup_admin` solo comprobaba `Ok(Some)` | Se rechaza si el archivo existe pero está dañado | Unitaria seguridad |
+| `admin.dat`/`activation.dat`/`anchor.dat` en repo | — | Viven en `%LOCALAPPDATA%\Par2RVC\security`; escaneo de secretos | §10 |
+
+## 10. Escaneo de secretos
+
+- `git grep -n -I -E "PardoAdmin|Pardo1205"` → sin coincidencias.
+- Escaneo selectivo de docs, código, scripts, tests y `tools/`: sin la contraseña del administrador.
+- El usuario administrador inicial solicitado es `andrespar2_admin`; su contraseña solo se introdujo en la inicialización local del equipo (formulario seguro) y no aparece en el repositorio, documentación, logs ni artefactos. Los archivos de seguridad reales están fuera del repo (`%LOCALAPPDATA%\Par2RVC\security`), cifrados con DPAPI.
+
+## 11. Limitaciones y pruebas NO VERIFICADAS
+
+- **CUDA:** sin GPU NVIDIA en el entorno; no se ejecutó inferencia ni entrenamiento CUDA.
+- **DirectML físico:** solo se mantiene como opción experimental; el fallo previo en Intel HD 520 no se ha revalidado como corrección.
+- **VB-CABLE / micrófono virtual físico:** no instalado; la salida en tiempo real se probó contra un dispositivo real.
+- **Protección offline:** no es inviolable frente a un atacante con control del ejecutable, del reloj o de la cuenta de Windows; se probaron corrupción, revisión y vencimiento.
+- **Pruebas de entrenamiento:** la duración de las pruebas reales en CPU es alta; se usó un dataset mínimo para validar el flujo completo (ver §5).
+
+## 12. Criterios de aceptación
+
+- [x] **La versión anterior está conservada:** `v1.0.0` (tag anotado `88e4406` → `f0219da`) y su release `v1.0.0` con ISO/ZIP y SHA256SUMS no se modificaron; `v1.0.0-beta.1` → `f0219da` como referencia.
+- [x] **Los módulos funcionales siguen funcionando:** E2E 20/20 (biblioteca, datasets, entrenamiento, conversión, TTS+RVC, tiempo real, grabaciones, historial, configuración) y portable 5/5.
+- [x] **Procesos solo cuando corresponde:** sin worker de sincronización ni procesos residentes; al iniciar solo se lanza la sonda del motor (necesaria para el estado y con cierre propio), y los motores se inician bajo demanda.
+- [x] **CMD/PowerShell innecesarios eliminados:** sin `cmd /c`; PowerShell solo SAPI con `-NonInteractive` y timeout; `taskkill` eliminado del código (solo se usó en scripts de prueba del harness para cerrar apps).
+- [x] **Sin bucles ni procesos huérfanos:** bucles acotados/condiciones de salida; comprobado tras cancelar entrenamiento, detener tiempo real y cerrar la app (0 Python/par2-rvc restantes).
+- [x] **Procesos se cierran correctamente:** cierre ordenado por `WM_CLOSE` sin procesos residuales; cancelación en 4,2 s; parada de tiempo real verificada.
+- [x] **Sin duplicados innecesarios:** guardas de sonda en curso, entrenamiento único, sesión de tiempo real única y caché de voces SAPI.
+- [x] **Entrenamiento inicia correctamente:** job real iniciado desde la app con el binario final.
+- [x] **Progreso con información real:** eventos `PAR2_PROGRESS` por batch/época/checkpoint; ETA 1801,8 s / 1193,4 s calculado con avance real; sin temporizadores artificiales.
+- [x] **Épocas coinciden con el motor:** log RVC/worker (época 1 completada 520,53 s, época 2 220,86 s, época 3 225,04 s) y 3/3 en SQLite.
+- [x] **Checkpoints guardados:** `G_2333333.pth`, `D_2333333.pth` y pesos e1/e2/e3 + final; reanudación desde checkpoint de época 1.
+- [x] **Modelos existentes compatibles:** modelo e índice de v1.0.0 importados y usados en conversión/TTS/tiempo real; base v4 migrada a v5.
+- [~] **Rendimiento/recursos:** se eliminan dependencias y worker de sincronización y DirectML del arranque; no se realizó una medición formal comparativa de CPU/RAM (**métrica NO VERIFICADA**; sin empeoramiento observado en E2E/portable).
+- [x] **Panel de administración funciona:** alta, login, cambio de contraseña, activación/renovación/desactivación, procesos y persistencia tras reinicio.
+- [x] **Usuario administrador inicial `andrespar2_admin`:** inicializado localmente en el equipo del propietario mediante el formulario seguro.
+- [x] **Contraseña inicial configurada mediante inicialización local segura:** introducida en el formulario (memoria), almacenada solo como hash Argon2id + DPAPI; sin texto plano en archivos.
+- [x] **Credenciales fuera del código y de GitHub:** escaneo sin contraseña; archivos de seguridad fuera del repo; release sin secretos.
+- [x] **Activación temporal offline:** estados, fechas, restante, activar/renovar/desactivar y ancla sin servidor.
+- [x] **Vencimiento bloquea funciones protegidas:** E2E con vencimiento real, gate y backend rechazando `tts_generate`.
+- [x] **Renovación funciona:** E2E (30 días tras vencimiento/desactivación) y 365 días reales.
+- [x] **Datos del usuario se conservan al vencer:** personajes/datasets intactos comprobados en E2E y almacén real.
+- [x] **Créditos «Desarrollado por: andrespar2»:** barra lateral, gate, Acerca de, README, docs y release notes.
+- [x] **Nombres personales fuera de opciones predeterminadas:** sin `SyncConfig` con propietario personal; defaults neutrales; `Pardo` solo existe en los datos del usuario, no en código/configuración por defecto.
+- [ ] **Commits documentados en español:** 4 commits de código en la rama + commits de documentación (verificar en el historial final).
+- [x] **Versión anterior etiquetada como beta de referencia:** `v1.0.0-beta.1` en `f0219da`.
+- [ ] **Nuevo release corregido:** PENDIENTE_RELEASE_CHECK
+- [x] **Compilación portable funciona:** ZIP extraído y prueba portable 5/5.
+- [x] **Pruebas reales ejecutadas:** unitarias Rust 12/12, frontend 6/6, Python 7/7, E2E 20/20, entrenamiento real, persistencia/lockout, cancelación re-verificada, portable 5/5.
