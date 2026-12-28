@@ -17,6 +17,14 @@ pub struct RealtimeSettings {
     pub extra_ms: u32,
     pub monitor: bool,
     pub monitor_gain: f32,
+    /// Modo automatico de bloque/contexto (los valores manuales se conservan aparte).
+    pub auto_config: bool,
+    /// VAD por energia (omite inferencia en silencio).
+    pub vad_enabled: bool,
+    /// Recomendacion automatica de pitch (independiente del valor manual de `pitch`).
+    pub pitch_auto: bool,
+    /// Algoritmo F0: "auto" o "astraf0" (RMVPE/FCPE no disponibles en el runtime).
+    pub f0_method: String,
 }
 
 impl Default for RealtimeSettings {
@@ -35,6 +43,10 @@ impl Default for RealtimeSettings {
             extra_ms: 2500,
             monitor: true,
             monitor_gain: 0.0,
+            auto_config: true,
+            vad_enabled: true,
+            pitch_auto: false,
+            f0_method: "auto".into(),
         }
     }
 }
