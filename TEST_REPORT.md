@@ -177,9 +177,9 @@ Script real `test-output/admin-persist-test.mjs` con app final, almacén tempora
 
 ## 10. Escaneo de secretos
 
-- `git grep -n -I -E "PardoAdmin|Pardo1205"` → sin coincidencias.
-- Escaneo selectivo de docs, código, scripts, tests y `tools/`: sin la contraseña del administrador.
-- El usuario administrador inicial solicitado es `andrespar2_admin`; su contraseña solo se introdujo en la inicialización local del equipo (formulario seguro) y no aparece en el repositorio, documentación, logs ni artefactos. Los archivos de seguridad reales están fuera del repo (`%LOCALAPPDATA%\Par2RVC\security`), cifrados con DPAPI.
+- Se revisaron árbol de trabajo, documentación, código, scripts, tests, `tools/` y artefactos del release para comprobar que la contraseña del administrador no está almacenada en archivos del proyecto. El patrón concreto de búsqueda no se documenta aquí por seguridad.
+- **Incidencia detectada y corregida en la revisión final:** un ejemplo de búsqueda incluido en una versión anterior de este informe contenía fragmentos literales de la contraseña inicial. Se eliminó el ejemplo del informe y, como medida preventiva, se **rotó la contraseña del administrador local real** usando el cambio seguro de credenciales. La nueva contraseña no se guarda en ningún archivo, documento, log ni artefacto; el usuario administrador sigue siendo `andrespar2_admin`.
+- El usuario administrador inicial solicitado es `andrespar2_admin`; su contraseña inicial se introdujo únicamente en la inicialización local del equipo mediante el formulario seguro. Los archivos de seguridad reales están fuera del repo (`%LOCALAPPDATA%\Par2RVC\security`), cifrados con DPAPI.
 
 ## 11. Limitaciones y pruebas NO VERIFICADAS
 

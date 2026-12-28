@@ -391,3 +391,11 @@ temporal vacío; la prueba genera credenciales aleatorias efímeras. Tras las pr
   y VB-CABLE por falta de hardware.
 - **Pruebas realizadas:** verificación API del release, comprobación de contenido del ZIP y
   portable-check final 5/5.
+- **Nota de seguridad (revisión final):** se detectó que un ejemplo de búsqueda en una versión
+  previa de `TEST_REPORT.md` contenía fragmentos literales de la contraseña inicial del
+  administrador. Se eliminó el ejemplo del informe (commit de limpieza posterior al release) y se
+  rotó la contraseña del administrador local real mediante `admin_change_password`
+  (contraseña antigua rechazada, nueva aceptada, activación de 365 días intacta). La nueva
+  contraseña no se guarda en el repositorio, documentación, logs ni artefactos. El ZIP publicado
+  no incluye `TEST_REPORT.md`; aun así, la credencial expuesta en el historial de Git quedó
+  invalidada por la rotación.
