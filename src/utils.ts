@@ -184,7 +184,7 @@ export function categoryLabel(category: string): string {
     realtime: "Tiempo real",
     library: "Biblioteca",
     dataset: "Datasets",
-    sync: "GitHub",
+    admin: "Administración",
     settings: "Configuración",
     system: "Sistema",
   };

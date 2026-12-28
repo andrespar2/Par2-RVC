@@ -4,7 +4,9 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
 import type {
+  ActivationStatus,
   Activity,
+  AdminAuthResponse,
   AudioDevice,
   AudioInfo,
   Character,
@@ -13,13 +15,12 @@ import type {
   Dataset,
   Model,
   ModelIntegrity,
+  ProcessRecord,
   Recording,
   RealtimeInfo,
   RealtimeParams,
   RealtimeStatus,
   Settings,
-  SyncConfig,
-  SyncState,
   SystemStatus,
   TrainingJob,
   TtsItem,
@@ -236,18 +237,20 @@ export const listActivityLog = (limit?: number, category?: string, level?: strin
 export const clearActivityLog = () => invoke<void>("clear_activity_log");
 
 // ---------------------------------------------------------------------------
-// Sincronizacion GitHub
+// Administracion local y activacion temporal offline
 // ---------------------------------------------------------------------------
-export const syncGetState = () => invoke<SyncState>("sync_get_state");
-export const syncSaveConfig = (config: SyncConfig) => invoke<SyncState>("sync_save_config", { config });
-export const syncSetToken = (token: string) => invoke<{ hasToken: boolean; tokenSource: string | null }>("sync_set_token", { token });
-export const syncDeleteToken = () => invoke<{ hasToken: boolean; tokenSource: string | null }>("sync_delete_token");
-export const syncTestConnection = () => invoke<Record<string, unknown>>("sync_test_connection");
-export const syncProcessNow = () => invoke<Record<string, unknown>>("sync_process_now");
-export const syncEnqueueAll = () => invoke<Record<string, unknown>>("sync_enqueue_all");
-export const syncRetryFailed = () => invoke<Record<string, unknown>>("sync_retry_failed");
-export const syncClearCompleted = () => invoke<Record<string, unknown>>("sync_clear_completed");
-export const syncDeleteJob = (id: number) => invoke<Record<string, unknown>>("sync_delete_job", { id });
+export const getActivationStatus = () => invoke<ActivationStatus>("get_activation_status");
+export const adminSetup = (username: string, password: string) =>
+  invoke<AdminAuthResponse>("admin_setup", { username, password });
+export const adminLogin = (username: string, password: string) =>
+  invoke<AdminAuthResponse>("admin_login", { username, password });
+export const adminLogout = (token: string) => invoke<{ ok: boolean }>("admin_logout", { token });
+export const adminValidate = (token: string) => invoke<boolean>("admin_validate", { token });
+export const adminChangePassword = (token: string, currentPassword: string, newPassword: string) =>
+  invoke<{ ok: boolean; status: ActivationStatus }>("admin_change_password", { token, currentPassword, newPassword });
+export const adminActivate = (token: string, days: number) => invoke<ActivationStatus>("admin_activate", { token, days });
+export const adminDeactivate = (token: string) => invoke<ActivationStatus>("admin_deactivate", { token });
+export const adminProcesses = (token: string) => invoke<ProcessRecord[]>("admin_processes", { token });
 
 export function errorMessage(err: unknown): string {
   if (typeof err === "string") return err;

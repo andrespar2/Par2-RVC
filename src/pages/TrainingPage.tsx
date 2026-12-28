@@ -24,7 +24,7 @@ import { useApp } from "../state/AppContext";
 import { usePersistentState } from "../hooks/usePersistentState";
 import type { Dataset, TrainingDefaults, TrainingJob } from "../types";
 import { Alert, Badge, ConfirmDialog, EmptyState, LoadingBlock, ProgressBar, SliderField, Toggle } from "../components/ui";
-import { formatDateTime, formatDurationLong, formatEta, formatTime, safeJsonParse, stageLabel, statusLabel, statusTone, truncate } from "../utils";
+import { cn, formatDateTime, formatDurationLong, formatEta, formatTime, safeJsonParse, stageLabel, statusLabel, statusTone, truncate } from "../utils";
 import { hasCuda, probeLoaded } from "../engineStatus";
 
 interface TrainingForm {
@@ -44,6 +44,13 @@ interface TrainingForm {
 }
 
 const ACTIVE_STATUSES = ["preparing", "running", "paused", "cancelling", "exporting"];
+
+/** El 100 % solo se muestra cuando el trabajo ha terminado de verdad (modelo exportado). */
+function displayProgress(job: TrainingJob): number {
+  const pct = Math.max(0, Math.min(100, (Number.isFinite(job.progress) ? job.progress : 0) * 100));
+  if (ACTIVE_STATUSES.includes(job.status)) return Math.min(99, Math.floor(pct));
+  return Math.round(pct);
+}
 
 function defaultForm(defaults: TrainingDefaults | undefined, _cuda: boolean): TrainingForm {
   return {
@@ -422,7 +429,7 @@ export function TrainingPage() {
               </div>
               <div className="row-between mb-8">
                 <div className="row gap-10">
-                  <span className="stat-value" style={{ fontSize: 28 }}>{(activeJob.progress * 100).toFixed(1)}%</span>
+                  <span className="stat-value" style={{ fontSize: 28 }}>{Math.min(99, Math.floor(Math.max(0, activeJob.progress) * 100))}%</span>
                   <div className="small muted">
                     Época <b className="mono" style={{ color: "var(--text)" }}>{activeJob.currentEpoch}</b> / {activeJob.totalEpochs}
                     <div>{stageLabel(activeJob.stage)}</div>
@@ -433,7 +440,32 @@ export function TrainingPage() {
                   <span>Restante estimado: <b className="mono">{formatEta(activeJob.etaSeconds)}</b></span>
                 </div>
               </div>
-              <ProgressBar value={activeJob.progress * 100} animated={["running", "preparing", "exporting", "cancelling"].includes(activeJob.status)} size="lg" />
+              <ProgressBar value={Math.min(99, Math.max(0, activeJob.progress * 100))} animated={["running", "preparing", "exporting", "cancelling"].includes(activeJob.status)} size="lg" />
+              {Array.isArray(activeJob.phases) && activeJob.phases.length > 0 && (
+                <div className="phase-grid mt-16">
+                  {activeJob.phases.map((phase) => {
+                    const done = phase.status === "done";
+                    const running = phase.status === "running";
+                    const failed = phase.status === "error" || phase.status === "cancelled";
+                    const frac = done ? 1 : Math.max(0, Math.min(1, Number.isFinite(phase.progress) ? phase.progress : 0));
+                    return (
+                      <div key={phase.id} className={cn("phase-item", done && "done", running && "active", failed && "failed")}>
+                        <div className="phase-head">
+                          <span className="phase-label">
+                            {done ? <CheckCircle2 size={13} /> : running ? <Loader2 size={13} className="spin" /> : failed ? <XCircle size={13} /> : <span className="phase-dot" />}
+                            {phase.label}
+                          </span>
+                          <span className="phase-pct">
+                            {phase.status === "pending" ? "Pendiente" : phase.status === "cancelled" ? "Cancelada" : phase.status === "error" ? "Error" : `${Math.floor(frac * 100)}%`}
+                          </span>
+                        </div>
+                        <div className="phase-bar"><span style={{ width: `${Math.round(frac * 100)}%` }} /></div>
+                        {phase.detail && <div className="phase-detail">{phase.detail}</div>}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               <div className="grid gap-12 mt-16" style={{ gridTemplateColumns: "minmax(0, 0.95fr) minmax(0, 1.05fr)" }}>
                 <div>
                   <div className="metric-grid mb-12">
@@ -485,7 +517,7 @@ export function TrainingPage() {
                 </div>
                 <label className="checkbox mb-12">
                   <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} disabled={!!importing} />
-                  <span>Confirmo que tengo derechos y consentimiento para usar estas grabaciones y entrenar una voz con IA. Los audios se procesan solo en este equipo salvo que active la sincronización con GitHub.</span>
+                  <span>Confirmo que tengo derechos y consentimiento para usar estas grabaciones y entrenar una voz con IA. Los audios se procesan solo en este equipo, sin conexión.</span>
                 </label>
                 <div className="row wrap gap-8">
                   <button className="btn btn-primary" onClick={() => void importFiles("files")} disabled={!consent || !!importing}>
@@ -687,7 +719,7 @@ export function TrainingPage() {
                           </td>
                           <td><Badge tone={statusTone(job.status)}>{statusLabel(job.status)}</Badge></td>
                           <td style={{ minWidth: 130 }}>
-                            <div className="row gap-8"><ProgressBar value={job.progress * 100} tone={job.status === "failed" ? "red" : job.status === "completed" ? "green" : "gradient"} /><span className="mono xsmall">{(job.progress * 100).toFixed(0)}%</span></div>
+                            <div className="row gap-8"><ProgressBar value={displayProgress(job)} tone={job.status === "failed" ? "red" : job.status === "completed" ? "green" : "gradient"} /><span className="mono xsmall">{displayProgress(job)}%</span></div>
                             <div className="xsmall faint mt-4">{stageLabel(job.stage)}</div>
                           </td>
                           <td className="mono">{job.currentEpoch}/{job.totalEpochs}</td>

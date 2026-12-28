@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,7 +11,6 @@ import {
   Info,
   RefreshCw,
   Save,
-  Server,
   Settings as SettingsIcon,
   ShieldCheck,
   Speech,
@@ -25,7 +24,20 @@ import { formatBytes, formatDateTime } from "../utils";
 import { hasCuda, inferenceDeviceText, probeLoaded, probeReady, probeSummary } from "../engineStatus";
 
 export function SettingsPage() {
-  const { settings, system, engineProbe, saveSettingsFull, reloadSettings, refreshSystem, refreshProbe, toast } = useApp();
+  const { settings, system, engineProbe, saveSettingsFull, reloadSettings, refreshSystem, refreshProbe, toast, openAdmin } = useApp();
+  const versionClicks = useRef<{ count: number; last: number }>({ count: 0, last: 0 });
+  const onVersionClick = () => {
+    const now = Date.now();
+    const state = versionClicks.current;
+    if (now - state.last > 1500) state.count = 0;
+    state.count += 1;
+    state.last = now;
+    // Acceso discreto al panel de administración: triple clic en la versión (Acerca de).
+    if (state.count >= 3) {
+      state.count = 0;
+      openAdmin();
+    }
+  };
   const [form, setForm] = useState<Settings | null>(settings);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -180,7 +192,7 @@ export function SettingsPage() {
               <button className="btn btn-ghost" onClick={() => void openStorage("backups")}><Database size={15} /> Copias de seguridad</button>
             </div>
             <div className="field-hint mt-10">
-              Al cambiar la carpeta se copian todos los datos (incluida la base de datos con checkpoint WAL) a la nueva ubicación y se conserva la anterior como respaldo. No puede estar dentro de la carpeta actual. Requiere detener el tiempo real y los entrenamientos. Estructura: <span className="mono">models/</span>, <span className="mono">datasets/</span>, <span className="mono">recordings/</span>, <span className="mono">outputs/</span>, <span className="mono">tts/</span>, <span className="mono">training/</span>, <span className="mono">avatars/</span>, <span className="mono">backups/</span>, <span className="mono">logs/</span>, <span className="mono">tmp/</span>, <span className="mono">sync/</span>, <span className="mono">par2rvc.db</span>.
+              Al cambiar la carpeta se copian todos los datos (incluida la base de datos con checkpoint WAL) a la nueva ubicación y se conserva la anterior como respaldo. No puede estar dentro de la carpeta actual. Requiere detener el tiempo real y los entrenamientos. Estructura: <span className="mono">models/</span>, <span className="mono">datasets/</span>, <span className="mono">recordings/</span>, <span className="mono">outputs/</span>, <span className="mono">tts/</span>, <span className="mono">training/</span>, <span className="mono">avatars/</span>, <span className="mono">backups/</span>, <span className="mono">logs/</span>, <span className="mono">tmp/</span>, <span className="mono">par2rvc.db</span>.
             </div>
           </div>
 
@@ -195,7 +207,7 @@ export function SettingsPage() {
             </div>
 
             {!loaded ? (
-              <LoadingBlock label="Analizando el motor de IA… La primera vez con DirectML puede tardar hasta un minuto." />
+              <LoadingBlock label="Analizando el motor de IA… La sonda inicial no inicializa DirectML para arrancar más rápido." />
             ) : (
               <>
                 <div className="form-grid mb-12">
@@ -345,12 +357,14 @@ export function SettingsPage() {
           <div className="card card-pad">
             <div className="card-header">
               <div>
-                <h3 className="card-title"><ShieldCheck size={16} /> Aplicación y uso responsable</h3>
-                <div className="card-subtitle">Par2 RVC · estudio de voces con IA para Windows</div>
+                <h3 className="card-title"><ShieldCheck size={16} /> Acerca de Par2 RVC</h3>
+                <div className="card-subtitle">Información de versión, créditos y uso responsable</div>
               </div>
-              <Badge tone="accent">v{system?.appVersion ?? "1.0.0"}</Badge>
+              <Badge tone="accent"><span onClick={onVersionClick} style={{ cursor: "default", userSelect: "none" }} title="Información de versión">v{system?.appVersion ?? "1.0.0-beta.2"}</span></Badge>
             </div>
             <div className="kv-grid mb-12">
+              <div className="kv"><div className="kv-label">Desarrollado por</div><div className="kv-value">andrespar2</div></div>
+              <div className="kv"><div className="kv-label">Versión</div><div className="kv-value mono">v{system?.appVersion ?? "1.0.0-beta.2"}</div></div>
               <div className="kv"><div className="kv-label">Sistema</div><div className="kv-value">{system ? `${system.osName} ${system.osVersion} · ${system.arch}` : "—"}</div></div>
               <div className="kv"><div className="kv-label">Hardware</div><div className="kv-value">{system ? `${system.cpuName} · ${system.cpuCores} hilos · ${formatBytes(system.ramTotalMb * 1024 * 1024)} RAM` : "—"}</div></div>
               <div className="kv"><div className="kv-label">Almacenamiento</div><div className="kv-value mono break">{settings?.storageRoot}</div></div>
@@ -358,20 +372,21 @@ export function SettingsPage() {
               <div className="kv"><div className="kv-label">Licencia</div><div className="kv-value">MIT · RVC WebUI (MIT) · Piper (MIT) · ffmpeg (GPL/LGPL)</div></div>
               <div className="kv"><div className="kv-label">Fecha de consulta</div><div className="kv-value">{formatDateTime(new Date().toISOString())}</div></div>
             </div>
-            <div className="flex-col gap-8 small muted">
+            <div className="small muted" style={{ fontWeight: 600 }}>Desarrollado por: andrespar2</div>
+            <div className="flex-col gap-8 small muted mt-12">
               <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Solicita confirmación de derechos y consentimiento antes de importar audios para entrenar.</span></div>
               <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Los audios sintéticos o modificados se marcan como <b>IA</b> en la interfaz, en la base de datos y en los metadatos del archivo.</span></div>
               <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>No se incluyen funciones para suplantar identidad, engañar o cometer fraude. Usa las voces solo con autorización.</span></div>
-              <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Las credenciales de GitHub se guardan en el Administrador de credenciales de Windows; nunca en la base de datos ni en la configuración exportable.</span></div>
+              <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>Funciona completamente en local y sin conexión: la aplicación no sincroniza datos con GitHub ni con servicios externos.</span></div>
+              <div className="row-top"><CheckCircle2 size={15} color="#34d399" style={{ flexShrink: 0, marginTop: 1 }} /><span>La activación temporal es offline (Argon2id + DPAPI + anclaje de tiempo); disuade la manipulación casual, pero no es una protección inviolable.</span></div>
             </div>
             <div className="divider" />
             <div className="row wrap gap-8">
               <button className="btn btn-sm" onClick={() => void openStorage("logs")}><FolderOpen size={14} /> Logs</button>
               <button className="btn btn-sm" onClick={() => void openStorage("backups")}><Database size={14} /> Backups</button>
-              <button className="btn btn-sm" onClick={() => void openStorage("sync")}><Server size={14} /> Exportaciones de sincronización</button>
             </div>
             <div className="mt-12 xsmall faint">
-              Documentación incluida en el proyecto: <span className="mono">README.md</span>, <span className="mono">docs/INSTALACION.md</span>, <span className="mono">docs/ARQUITECTURA.md</span>, <span className="mono">docs/USO.md</span>, <span className="mono">docs/MICROFONO_VIRTUAL.md</span>, <span className="mono">docs/GITHUB_SYNC.md</span>, <span className="mono">docs/SOLUCION_PROBLEMAS.md</span> y <span className="mono">PROJECT_STATUS.md</span>.
+              Documentación incluida en el proyecto: <span className="mono">README.md</span>, <span className="mono">docs/INSTALACION.md</span>, <span className="mono">docs/ARQUITECTURA.md</span>, <span className="mono">docs/USO.md</span>, <span className="mono">docs/MICROFONO_VIRTUAL.md</span>, <span className="mono">docs/SOLUCION_PROBLEMAS.md</span> y <span className="mono">PROJECT_STATUS.md</span>.
             </div>
           </div>
         </div>

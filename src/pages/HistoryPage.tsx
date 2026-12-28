@@ -3,7 +3,6 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
-  Cloud,
   Database,
   FileAudio,
   GraduationCap,
@@ -14,6 +13,7 @@ import {
   RefreshCw,
   Server,
   Settings,
+  ShieldCheck,
   Speech,
   Trash2,
   XCircle,
@@ -24,7 +24,7 @@ import type { Activity as ActivityItem } from "../types";
 import { Badge, ConfirmDialog, EmptyState, LoadingBlock } from "../components/ui";
 import { categoryLabel, formatDateTime, timeAgo } from "../utils";
 
-const CATEGORIES = ["all", "training", "dataset", "conversion", "tts", "realtime", "recording", "library", "sync", "settings", "system"];
+const CATEGORIES = ["all", "training", "dataset", "conversion", "tts", "realtime", "recording", "library", "admin", "settings", "system"];
 const LEVELS = ["all", "info", "success", "warning", "error"];
 
 function categoryIcon(category: string) {
@@ -35,7 +35,7 @@ function categoryIcon(category: string) {
     case "realtime": return <Radio size={15} />;
     case "recording": return <Mic size={15} />;
     case "library": return <Library size={15} />;
-    case "sync": return <Cloud size={15} />;
+    case "admin": return <ShieldCheck size={15} />;
     case "settings": return <Settings size={15} />;
     case "system": return <Server size={15} />;
     default: return <Activity size={15} />;
