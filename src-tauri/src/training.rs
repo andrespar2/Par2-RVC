@@ -622,6 +622,7 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
     });
 
     let proc_id_for_thread = proc_id;
+    let worker_pid_for_thread = pid;
     std::thread::spawn(move || {
         let mut result_event: Option<Value> = None;
         let mut last_error: Option<String> = None;
@@ -694,6 +695,26 @@ fn spawn_worker(state: Arc<AppState>, job_id: &str, config_path: &Path) -> AppRe
                         Some(&msg),
                     );
                     emit_job(&state, &job_id_owned);
+                    if st == "cancelled" {
+                        // El worker ya emitio el estado cancelado. Si su cierre tarda (p. ej.
+                        // finalizacion de Python/PyTorch), terminar su arbol de forma proactiva
+                        // para no dejar procesos residuales.
+                        let state_kill = Arc::clone(&state);
+                        let job_kill = job_id_owned.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_millis(400));
+                            let still_active = state_kill
+                                .training
+                                .active
+                                .lock()
+                                .as_ref()
+                                .map(|a| a.job_id == job_kill && a.pid == worker_pid_for_thread)
+                                .unwrap_or(false);
+                            if still_active {
+                                let _ = process::kill_tree(worker_pid_for_thread);
+                            }
+                        });
+                    }
                 }
                 "stage_progress" => {
                     let stage = event.get("stage").and_then(|v| v.as_str()).unwrap_or("");
