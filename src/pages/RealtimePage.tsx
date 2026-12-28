@@ -29,6 +29,19 @@ import type { Recording, RealtimeInfo, RealtimeParams, RealtimeStats } from "../
 import { AudioPlayer } from "../components/AudioPlayer";
 import { Alert, Badge, EmptyState, KeyValue, ProgressBar, SliderField, Toggle } from "../components/ui";
 import { formatBytes, formatDuration, formatDurationLong, formatTime, rmsPercent, rmsToDb } from "../utils";
+import {
+  REALTIME_BLOCK_OPTIONS,
+  REALTIME_F0_AVAILABLE,
+  REALTIME_F0_OPTIONS,
+  buildRealtimeInitialParams,
+  f0AlgorithmLabel,
+  normalizeRealtimeParams,
+  pitchInfoFromStats,
+  realtimeConfigUsed,
+  setRealtimeConfigMode,
+  setRealtimePitchMode,
+  summarizeRealtimeStability,
+} from "../realtimeState";
 
 interface Summary {
   active: false;
@@ -40,28 +53,9 @@ interface Summary {
 }
 
 function buildInitialParams(settings: ReturnType<typeof useApp>["settings"], devices: ReturnType<typeof useApp>["devices"]): RealtimeParams {
-  const r = settings?.realtime;
   const preset = window.sessionStorage.getItem("par2rvc.presetRealtimeModel");
   if (preset) window.sessionStorage.removeItem("par2rvc.presetRealtimeModel");
-  const inputs = devices.filter((d) => d.isInput);
-  const outputs = devices.filter((d) => !d.isInput);
-  const pickInput = inputs.find((d) => d.id === r?.inputDevice) ?? inputs.find((d) => d.isDefault) ?? inputs[0];
-  const pickOutput = outputs.find((d) => d.id === r?.outputDevice) ?? outputs.find((d) => d.isDefault) ?? outputs[0];
-  return {
-    inputDevice: pickInput?.id ?? "",
-    outputDevice: pickOutput?.id ?? "",
-    modelId: preset || r?.modelId || "",
-    pitch: r?.pitch ?? 0,
-    indexRate: r?.indexRate ?? 0.5,
-    protect: r?.protect ?? 0.33,
-    rmsMixRate: r?.rmsMixRate ?? 1.0,
-    volume: r?.volume ?? 1.0,
-    blockMs: r?.blockMs ?? 250,
-    crossfadeMs: r?.crossfadeMs ?? 50,
-    extraMs: r?.extraMs ?? 2500,
-    monitor: r?.monitor ?? true,
-    record: false,
-  };
+  return buildRealtimeInitialParams(settings?.realtime, devices, preset || "");
 }
 
 export function RealtimePage() {
@@ -222,9 +216,14 @@ export function RealtimePage() {
     setSummary(null);
     setBars(new Array(32).fill(0));
     try {
-      const info = await api.realtimeStart(params);
+      const request = normalizeRealtimeParams(params);
+      const info = await api.realtimeStart(request);
       setActiveInfo(info);
-      toast("success", "Conversión en tiempo real iniciada", `${info.engineDevice} · ${info.targetSampleRate} Hz · bloques de ${info.blockMsEffective} ms`);
+      const cfg = info.config;
+      const cfgText = cfg
+        ? `bloque ${cfg.block_ms_effective ?? cfg.block_ms ?? info.blockMsEffective} ms · contexto ${cfg.extra_ms ?? info.extraMs ?? "—"} ms`
+        : `bloques de ${info.blockMsEffective} ms`;
+      toast("success", "Conversión en tiempo real iniciada", `${info.engineDevice} · ${info.targetSampleRate} Hz · ${cfgText} · modo ${request.autoConfig ? "automático" : "manual"}`);
     } catch (e) {
       const msg = api.errorMessage(e);
       setLastError(msg);
@@ -238,7 +237,19 @@ export function RealtimePage() {
   const selectedHasIndex = !!selectedModel?.indexPath;
   const canStart = !starting && !activeInfo && !!params.modelId && !!params.inputDevice && (!params.monitor || !!params.outputDevice) && (params.monitor || params.record) && (params.indexRate === 0 || selectedHasIndex) && models.length > 0;
   const underruns = stats?.underruns ?? 0;
-  const inferSlow = !!stats && !!activeInfo && stats.inferMs > 0 && stats.inferMs > (activeInfo.blockMsEffective || activeInfo.blockMs) * 0.9;
+  const activeConfig = realtimeConfigUsed(stats, activeInfo);
+  const stability = summarizeRealtimeStability(stats, activeInfo, params.autoConfig);
+  const pitchInfo = pitchInfoFromStats(stats, activeInfo);
+  const worker = stats?.worker;
+  const autoState = worker?.auto_config ?? stats?.config?.auto_config ?? activeInfo?.autoConfig;
+  const autoModeActive = activeInfo ? (autoState?.enabled ?? params.autoConfig) : params.autoConfig;
+  const workerCfg = (worker?.config ?? {}) as Record<string, unknown>;
+  const vadEnabledNow = typeof workerCfg.vad_enabled === "boolean" ? workerCfg.vad_enabled : !!activeInfo?.vadEnabled;
+  const phaseVocoderNow = typeof workerCfg.phase_vocoder === "boolean" ? workerCfg.phase_vocoder : true;
+  const pitchUsedNow = worker?.pitch_used ?? pitchInfo?.applied_semitones ?? params.pitch;
+  const f0MethodNow = activeInfo?.f0Method ?? "astraf0";
+  const f0AvailableNow = activeInfo?.f0MethodsAvailable ?? REALTIME_F0_AVAILABLE;
+  const diagnosticBreakdown = worker?.breakdown_avg_ms ?? {};
 
   return (
     <div className="page">
@@ -347,23 +358,109 @@ export function RealtimePage() {
 
             <div className="divider" style={{ margin: "4px 0" }} />
 
+            <div className="card-inset flex-col gap-8">
+              <div className="row-between gap-12">
+                <div>
+                  <div className="field-label">Modo de configuración de latencia</div>
+                  <div className="field-hint">
+                    <b>Automático</b> calibra y adapta bloque/contexto con mediciones reales (histéresis y límites).
+                    <b> Manual</b> respeta exactamente tus valores y no los modifica. Tus valores manuales se conservan al cambiar de modo.
+                  </div>
+                </div>
+                <div className="row gap-6">
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${params.autoConfig ? "btn-primary" : ""}`}
+                    onClick={() => setParams((p) => setRealtimeConfigMode(p, true))}
+                    disabled={active}
+                  >Automático</button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${!params.autoConfig ? "btn-primary" : ""}`}
+                    onClick={() => setParams((p) => setRealtimeConfigMode(p, false))}
+                    disabled={active}
+                  >Manual</button>
+                </div>
+              </div>
+              {autoModeActive ? (
+                <div className="field-hint">
+                  {activeInfo ? (
+                    <>Configuración automática en uso: bloque <b>{activeConfig.blockMs} ms</b> · contexto <b>{activeConfig.extraMs} ms</b> · crossfade <b>{activeConfig.crossfadeMs} ms</b>{autoState ? ` · ${autoState.changes} ajuste(s)` : ""}.</>
+                  ) : (
+                    <>Al iniciar se analiza el dispositivo real (CPU, CUDA o DirectML) y se elige un bloque inicial; después se ajusta solo con mediciones sostenidas y sin oscilar.</>
+                  )}
+                  {autoState?.reason ? <div className="mt-4 break"><b>Motivo:</b> {autoState.reason}</div> : null}
+                </div>
+              ) : (
+                <div className="field-hint">Modo manual activo: el motor usará exactamente el bloque, crossfade y contexto que elijas. Si el equipo no alcanza el tiempo real se avisará sin cambiar tus valores.</div>
+              )}
+            </div>
+
+            <div className="divider" style={{ margin: "4px 0" }} />
+
             <div className="form-grid">
-              <SliderField label="Tono (pitch)" value={params.pitch} min={-24} max={24} step={1} onChange={(v) => update("pitch", v)} format={(v) => `${v > 0 ? "+" : ""}${v} st`} hint="Semitonos. +12 equivale a una octava arriba." disabled={active} />
+              <div className="field">
+                <div className="row-between gap-8">
+                  <label className="field-label">Tono (pitch) · semitonos</label>
+                  <Toggle
+                    checked={params.pitchAuto}
+                    onChange={(v) => setParams((p) => setRealtimePitchMode(p, v))}
+                    label="Pitch automático"
+                    disabled={active}
+                  />
+                </div>
+                <SliderField
+                  label={params.pitchAuto ? "Semitonos manuales (guardados; no se aplican con pitch automático)" : "Desplazamiento manual en semitonos"}
+                  value={params.pitch}
+                  min={-24}
+                  max={24}
+                  step={1}
+                  onChange={(v) => update("pitch", v)}
+                  format={(v) => `${v > 0 ? "+" : ""}${v} st`}
+                  hint="+12 equivale a una octava arriba. Es un desplazamiento de tono, distinto del algoritmo de extracción F0."
+                  disabled={active || params.pitchAuto}
+                />
+                <div className="field-hint">
+                  {params.pitchAuto
+                    ? "El pitch automático analiza la F0 de entrada, bloquea una única recomendación estable por sesión y no cambia los semitonos continuamente. Tu valor manual se conserva por si lo desactivas."
+                    : "Pitch manual activo: se respeta exactamente el valor elegido. Activa «Pitch automático» para una recomendación estable basada en la F0 mediana de entrada."}
+                  {activeInfo && pitchInfo && (
+                    <div className="mt-4 break">
+                      <b>Pitch en uso:</b> {pitchUsedNow > 0 ? "+" : ""}{pitchUsedNow} st
+                      {pitchInfo.last_median_f0_hz ? ` · F0 mediana de entrada: ${pitchInfo.last_median_f0_hz.toFixed(0)} Hz` : ""}
+                      {pitchInfo.locked ? " · recomendación bloqueada" : pitchInfo.enabled ? " · recopilando F0…" : ""}
+                      {pitchInfo.reason ? <div>{pitchInfo.reason}</div> : null}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="field">
+                <label className="field-label">Algoritmo de extracción F0</label>
+                <select className="select" value={params.f0Method} onChange={(e) => update("f0Method", e.target.value)} disabled={active}>
+                  {REALTIME_F0_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+                <div className="field-hint">
+                  Algoritmos compatibles con este motor: <b>{f0AvailableNow.map((m) => f0AlgorithmLabel(m)).join(", ")}</b>.
+                  RMVPE y FCPE no están incluidos en el runtime y no se simulan. El pitch automático es independiente de esta selección.
+                  {activeInfo && <> En uso: <b>{f0AlgorithmLabel(f0MethodNow)}</b>.</>}
+                </div>
+              </div>
               <SliderField label="Índice de búsqueda (FAISS)" value={params.indexRate} min={0} max={1} step={0.01} onChange={(v) => update("indexRate", v)} format={(v) => `${Math.round(v * 100)}%`} hint={selectedModel && !selectedHasIndex ? "El modelo no tiene índice: debe ser 0." : "0 = sin búsqueda; más alto = más parecido al timbre entrenado."} disabled={active || (!!selectedModel && !selectedHasIndex)} />
               <SliderField label="Protección de consonantes" value={params.protect} min={0} max={0.5} step={0.01} onChange={(v) => update("protect", v)} format={(v) => `${Math.round(v * 100)}%`} hint="Mezcla las características originales en tramos no sonoros (0–0.5)." disabled={active} />
               <SliderField label="Volumen de salida" value={params.volume} min={0} max={2} step={0.05} onChange={(v) => update("volume", v)} format={(v) => `${Math.round(v * 100)}%`} disabled={active} />
               <div className="field">
-                <label className="field-label">Tamaño de bloque</label>
-                <select className="select" value={params.blockMs} onChange={(e) => update("blockMs", Number(e.target.value))} disabled={active}>
-                  {[100, 160, 250, 400, 600, 800, 1200].map((ms) => <option key={ms} value={ms}>{ms} ms{ms <= 160 ? " · baja latencia (requiere GPU)" : ms >= 600 ? " · estable en CPU" : ""}</option>)}
+                <label className="field-label">Tamaño de bloque (manual)</label>
+                <select className="select" value={params.blockMs} onChange={(e) => update("blockMs", Number(e.target.value))} disabled={active || params.autoConfig}>
+                  {REALTIME_BLOCK_OPTIONS.map((ms) => <option key={ms} value={ms}>{ms} ms{ms <= 160 ? " · baja latencia (requiere GPU)" : ms >= 600 ? " · estable en CPU" : ""}</option>)}
                 </select>
-                <div className="field-hint">Bloques más pequeños reducen latencia pero exigen más rendimiento.</div>
+                <div className="field-hint">{params.autoConfig ? "En modo automático el bloque lo decide el motor con mediciones reales; este valor manual se conserva para cuando pases a Manual." : "Bloques más pequeños reducen latencia pero exigen más rendimiento."}</div>
               </div>
-              <SliderField label="Crossfade (SOLA)" value={params.crossfadeMs} min={20} max={200} step={10} onChange={(v) => update("crossfadeMs", v)} format={(v) => `${v} ms`} disabled={active} />
-              <SliderField label="Contexto extra" value={params.extraMs} min={500} max={5000} step={100} onChange={(v) => update("extraMs", v)} format={(v) => `${(v / 1000).toFixed(1)} s`} hint="Historial de audio que se mantiene como contexto para RVC. Más contexto = algo más de latencia algorítmica." disabled={active} />
+              <SliderField label="Crossfade (SOLA + vocoder de fase)" value={params.crossfadeMs} min={20} max={200} step={10} onChange={(v) => update("crossfadeMs", v)} format={(v) => `${v} ms`} disabled={active || params.autoConfig} />
+              <SliderField label="Contexto extra" value={params.extraMs} min={500} max={5000} step={100} onChange={(v) => update("extraMs", v)} format={(v) => `${(v / 1000).toFixed(1)} s`} hint={params.autoConfig ? "Valor manual guardado; en modo automático el contexto se ajusta según el dispositivo (mín. 500 ms)." : "Historial de audio que se mantiene como contexto para RVC. Más contexto = más coste de inferencia."} disabled={active || params.autoConfig} />
             </div>
 
             <div className="card-inset flex-col gap-10">
+              <Toggle checked={params.vadEnabled} onChange={(v) => update("vadEnabled", v)} label="Omitir inferencia en silencio (VAD por energía, umbral −55 dBFS; drena la cola una sola vez)" disabled={active} />
               <Toggle checked={params.monitor} onChange={(v) => update("monitor", v)} label="Enviar el audio convertido al dispositivo de salida (monitorización / salida virtual)" disabled={active} />
               <Toggle checked={params.record} onChange={(v) => update("record", v)} label="Grabar el audio convertido a WAV (se guarda en Grabaciones al detener)" disabled={active} />
               {!params.monitor && !params.record && <div className="field-hint warn">Activa la salida o la grabación para iniciar la sesión; si no, no habría destino para la voz convertida.</div>}
@@ -444,36 +541,32 @@ export function RealtimePage() {
 
             <div className="grid grid-3 gap-12 mt-12">
               <div className="card-inset">
-                <div className="small faint row gap-6"><Timer size={13} /> Latencia total estimada</div>
+                <div className="small faint row gap-6"><Timer size={13} /> Latencia total medida</div>
                 <div className="stat-value" style={{ fontSize: 21 }}>{stats ? Math.round(stats.latencyMs) : "—"} <span className="small faint">ms</span></div>
-                <div className="xsmall faint">contexto + bloque + inferencia + cola</div>
+                <div className="xsmall faint">
+                  bloque + procesado + cola{stats?.latencyPeakMs ? ` · máx. ${Math.round(stats.latencyPeakMs)} ms` : ""}
+                </div>
               </div>
               <div className="card-inset">
                 <div className="small faint row gap-6"><Gauge size={13} /> Inferencia (media)</div>
                 <div className="stat-value" style={{ fontSize: 21 }}>{stats ? stats.inferMs.toFixed(0) : "—"} <span className="small faint">ms</span></div>
-                <div className="xsmall faint">por bloque de {activeInfo ? `${activeInfo.blockMsEffective} ms` : `${params.blockMs} ms`}</div>
+                <div className="xsmall faint">por bloque de {activeConfig.blockMs ? `${Math.round(activeConfig.blockMs)} ms` : "—"}</div>
               </div>
               <div className="card-inset">
-                <div className="small faint row gap-6"><AlertTriangle size={13} /> Cortes / desbordes</div>
+                <div className="small faint row gap-6"><AlertTriangle size={13} /> Cortes / descartes</div>
                 <div className="stat-value" style={{ fontSize: 21, color: underruns > 0 ? "var(--red)" : undefined }}>{underruns} <span className="small faint">/ {stats?.dropped ?? 0}</span></div>
-                <div className="xsmall faint">underruns salida / descartes</div>
+                <div className="xsmall faint">cortes (episodios) / descartes · {stats?.duplicates ?? 0} duplicados rechazados</div>
               </div>
             </div>
 
-            {activeInfo && underruns > 0 && (
-              <div className="alert alert-warning mt-12">
-                <AlertTriangle size={17} />
-                <div><b>Se detectaron {underruns} corte(s) de audio.</b> Aumenta el tamaño de bloque, usa un modelo/GPU más rápida, activa el modo GPU si está disponible o cierra aplicaciones que consuman CPU/RAM.</div>
+            {activeInfo && (stability.level === "critical" || stability.level === "warning" || stability.level === "stable") && (
+              <div className={`alert ${stability.level === "critical" ? "alert-danger" : stability.level === "warning" ? "alert-warning" : "alert-success"} mt-12`}>
+                {stability.level === "stable" ? <CheckCircle2 size={17} /> : <AlertTriangle size={17} />}
+                <div className="break"><b>{stability.title}.</b> {stability.detail}</div>
               </div>
             )}
-            {activeInfo && inferSlow && (
-              <div className="alert alert-warning mt-12">
-                <AlertTriangle size={17} />
-                <div><b>La inferencia ({stats?.inferMs.toFixed(0)} ms) es más lenta que el bloque ({activeInfo.blockMsEffective} ms).</b> En CPU esto es habitual con bloques pequeños: aumenta el bloque a 600–1200 ms o reduce la carga del equipo. La conversión funciona, pero la latencia será mayor y puede haber cortes.</div>
-              </div>
-            )}
-            {activeInfo && !inferSlow && underruns === 0 && stats && stats.frames > 3 && (
-              <div className="alert alert-success mt-12"><CheckCircle2 size={17} /><div>Audio estable: sin cortes detectados. {stats.frames} bloques procesados en {formatDurationLong(stats.elapsedSeconds)}.</div></div>
+            {activeInfo && stability.level === "waiting" && (
+              <div className="alert alert-info mt-12"><Info size={17} /><div><b>{stability.title}.</b> {stability.detail}</div></div>
             )}
 
             {activeInfo && (
@@ -482,11 +575,37 @@ export function RealtimePage() {
                 <div className="kv-grid">
                   <KeyValue label="Frecuencia del modelo" value={`${activeInfo.targetSampleRate} Hz`} />
                   <KeyValue label="Frecuencia de salida" value={activeInfo.outputSampleRate ? `${activeInfo.outputSampleRate} Hz` : "Solo grabación"} />
-                  <KeyValue label="Bloque efectivo" value={`${activeInfo.blockMsEffective} ms (${activeInfo.blockFrame16k} muestras a 16 kHz)`} />
-                  <KeyValue label="Latencia algorítmica" value={`${Math.round(activeInfo.latencyHintMs)} ms`} />
+                  <KeyValue label="Bloque efectivo" value={`${Math.round(activeConfig.blockMs)} ms (${stats?.config?.block_frame_16k ?? activeInfo.blockFrame16k} muestras a 16 kHz)`} />
+                  <KeyValue label="Configuración en uso" value={autoModeActive ? "Automático" : "Manual"} />
+                  <KeyValue label="Contexto / crossfade" value={`${Math.round(activeConfig.extraMs)} ms / ${Math.round(activeConfig.crossfadeMs)} ms`} />
+                  <KeyValue label="Pitch en uso" value={`${pitchUsedNow > 0 ? "+" : ""}${pitchUsedNow} st${params.pitchAuto ? " (automático)" : " (manual)"} · F0 ${f0AlgorithmLabel(f0MethodNow)}`} />
+                  <KeyValue label="Latencia algorítmica (bloque + SOLA)" value={`${Math.round(activeInfo.latencyHintMs)} ms`} />
                   <KeyValue label="Grabación" value={activeInfo.record ? "Activada · se guardará al detener" : "Desactivada"} />
                   <KeyValue label="Registro" value={<span className="mono break">{activeInfo.logPath}</span>} />
                 </div>
+                <details className="mt-12">
+                  <summary className="small soft" style={{ cursor: "pointer" }}>Diagnóstico detallado (colas, descartes, duplicados, RTF y desglose)</summary>
+                  <div className="kv-grid mt-12">
+                    <KeyValue label="Modo real" value={autoState ? (autoState.enabled ? "Automático" : "Manual") : (autoModeActive ? "Automático" : "Manual")} />
+                    <KeyValue label="Configuración usada" value={`Bloque ${Math.round(activeConfig.blockMs)} ms · contexto ${Math.round(activeConfig.extraMs)} ms · crossfade ${Math.round(activeConfig.crossfadeMs)} ms`} />
+                    <KeyValue label="Estado de estabilidad" value={autoState ? (autoState.hardware_insufficient ? "Hardware insuficiente" : autoState.stable ? "Estable" : "Inestable") : "—"} />
+                    <KeyValue label="Motivo / último ajuste" value={<span className="break">{autoState?.reason || "—"}</span>} />
+                    <KeyValue label="Ajustes automáticos" value={autoState ? `${autoState.changes} cambio(s) esta sesión` : "—"} />
+                    <KeyValue label="RTF (actual / media / p50 / p95)" value={worker ? `${(worker.realtime_factor ?? 0).toFixed(2)} / ${(worker.avg_realtime_factor ?? 0).toFixed(2)} / ${(worker.p50_realtime_factor ?? 0).toFixed(2)} / ${(worker.p95_realtime_factor ?? 0).toFixed(2)}` : "—"} />
+                    <KeyValue label="Inferencia ms (media / p50 / p95)" value={worker ? `${(worker.avg_infer_ms ?? 0).toFixed(0)} / ${(worker.p50_infer_ms ?? 0).toFixed(0)} / ${(worker.p95_infer_ms ?? 0).toFixed(0)}` : "—"} />
+                    <KeyValue label="Procesado por bloque (media)" value={worker ? `${(worker.avg_process_ms ?? 0).toFixed(0)} ms` : "—"} />
+                    <KeyValue label="Desglose medio (ms)" value={<span className="break">{Object.keys(diagnosticBreakdown).length > 0 ? Object.entries(diagnosticBreakdown).map(([k, v]) => `${k}: ${Number(v).toFixed(1)}`).join(" · ") : "—"}</span>} />
+                    <KeyValue label="Bloques" value={`${stats?.frames ?? 0} salida · ${stats?.blocksSent ?? 0} enviados · ${worker?.blocks ?? 0} recibidos · ${worker?.silence_skipped ?? 0} silencio omitido`} />
+                    <KeyValue label="Descartes (total / entrada / salida)" value={`${stats?.dropped ?? 0} (${stats?.droppedInput ?? 0} / ${stats?.droppedPlayback ?? 0})`} />
+                    <KeyValue label="Duplicados rechazados" value={`${stats?.duplicates ?? 0}${worker?.seq_duplicates_ignored ? ` (worker: ${worker.seq_duplicates_ignored})` : ""}`} />
+                    <KeyValue label="Cola de reproducción" value={`${Math.round(stats?.playbackBufferMs ?? stats?.queuedMs ?? 0)} ms · cola medida ${Math.round(stats?.queuedMs ?? 0)} ms`} />
+                    <KeyValue label="Latencia medida (actual / máxima)" value={`${Math.round(stats?.latencyMs ?? 0)} / ${Math.round(stats?.latencyPeakMs ?? stats?.latencyMs ?? 0)} ms`} />
+                    <KeyValue label="Cortes (episodios) / overruns de captura" value={`${stats?.underruns ?? 0} / ${stats?.overruns ?? 0}`} />
+                    <KeyValue label="VAD / crossfade" value={`${vadEnabledNow ? "VAD por energía activo" : "VAD desactivado"} · ${phaseVocoderNow ? "vocoder de fase" : "crossfade temporal"}`} />
+                    <KeyValue label="F0" value={`${f0AlgorithmLabel(f0MethodNow)} · disponibles: ${f0AvailableNow.map((m) => f0AlgorithmLabel(m)).join(", ")}`} />
+                  </div>
+                  {pitchInfo && <div className="field-hint mt-8 break"><b>Pitch:</b> {pitchInfo.reason}{pitchInfo.last_median_f0_hz ? ` · F0 mediana ${pitchInfo.last_median_f0_hz.toFixed(0)} Hz` : ""}</div>}
+                </details>
               </>
             )}
           </div>
@@ -504,11 +623,18 @@ export function RealtimePage() {
               <div className="kv-grid mb-12">
                 <KeyValue label="Duración" value={formatDurationLong(summary.stats.elapsedSeconds)} />
                 <KeyValue label="Bloques procesados" value={summary.stats.frames} />
-                <KeyValue label="Latencia media final" value={`${Math.round(summary.stats.latencyMs)} ms`} />
-                <KeyValue label="Inferencia media" value={`${summary.stats.inferMs.toFixed(0)} ms`} />
-                <KeyValue label="Underruns / descartes" value={`${summary.stats.underruns} / ${summary.stats.dropped}`} />
+                <KeyValue label="Latencia final (media / máx.)" value={`${Math.round(summary.stats.latencyMs)} / ${Math.round(summary.stats.latencyPeakMs ?? summary.stats.latencyMs)} ms`} />
+                <KeyValue label="Inferencia media / RTF" value={`${summary.stats.inferMs.toFixed(0)} ms${summary.stats.worker?.avg_realtime_factor ? ` · RTF ${summary.stats.worker.avg_realtime_factor.toFixed(2)}` : ""}`} />
+                <KeyValue label="Cortes (episodios) / descartes" value={`${summary.stats.underruns} / ${summary.stats.dropped} (${summary.stats.droppedInput ?? 0} entrada + ${summary.stats.droppedPlayback ?? 0} salida)`} />
+                <KeyValue label="Duplicados rechazados" value={summary.stats.duplicates ?? 0} />
                 <KeyValue label="Overruns de captura" value={summary.stats.overruns} />
+                {summary.stats.worker?.auto_config && (
+                  <KeyValue label="Configuración automática" value={`${summary.stats.worker.auto_config.changes} ajuste(s) · ${summary.stats.worker.auto_config.hardware_insufficient ? "hardware insuficiente" : summary.stats.worker.auto_config.stable ? "estable" : "inestable"}`} />
+                )}
               </div>
+              {summary.stats.worker?.auto_config?.reason && (
+                <div className="small faint break mb-12">{summary.stats.worker.auto_config.reason}</div>
+              )}
               {summary.recorded ? (
                 <div>
                   <div className="small soft bold mb-8">Grabación guardada · {summary.recorded.title}</div>
@@ -529,10 +655,10 @@ export function RealtimePage() {
                 </div>
               </div>
               <div className="flex-col gap-10 small muted">
-                <div className="row-top"><span className="step-num">1</span><span><b className="soft">Captura sin bloqueos:</b> el callback de CPAL solo copia muestras a un ring buffer lock-free; un hilo aparte remuestrea con Rubato de la frecuencia del micrófono a 16 kHz y envía bloques al worker RVC por TCP local.</span></div>
-                <div className="row-top"><span className="step-num">2</span><span><b className="soft">Inferencia RVC real:</b> el worker ejecuta HuBERT, AstraF0, el sintetizador y el índice FAISS en el dispositivo elegido (CUDA, DirectML o CPU) con buffers de contexto, crossfade SOLA y protección de consonantes.</span></div>
-                <div className="row-top"><span className="step-num">3</span><span><b className="soft">Salida:</b> otro hilo remuestrea el resultado a la frecuencia del dispositivo de salida, aplica volumen y lo publica en un ring buffer que el callback de reproducción consume sin asignar memoria. Si eliges un dispositivo virtual (VB-CABLE, VoiceMeeter…), la voz convertida llega a las apps que escuchen su entrada.</span></div>
-                <div className="row-top"><span className="step-num">4</span><span><b className="soft">Rendimiento:</b> en CPU la latencia real depende de la velocidad de inferencia. Empieza con bloques de 600–1200 ms; si tienes GPU compatible, usa bloques de 160–250 ms. Los contadores de latencia, cortes y desbordes te ayudan a ajustar.</span></div>
+                <div className="row-top"><span className="step-num">1</span><span><b className="soft">Captura sin bloqueos:</b> el callback de CPAL solo copia muestras a un ring buffer lock-free; un hilo aparte remuestrea con Rubato de la frecuencia del micrófono a 16 kHz y prepara bloques numerados. Si el motor va lento, solo se conserva el bloque más reciente y el obsoleto se descarta de forma contabilizada (nunca se acumula latencia).</span></div>
+                <div className="row-top"><span className="step-num">2</span><span><b className="soft">Inferencia RVC real:</b> como máximo hay un bloque en vuelo en el worker (HuBERT, AstraF0, sintetizador e índice FAISS en CUDA, DirectML o CPU) con VAD por energía, contexto, SOLA y crossfade por vocoder de fase. Cada bloque lleva una secuencia lógica: las salidas repetidas o antiguas se rechazan (cero audio duplicado).</span></div>
+                <div className="row-top"><span className="step-num">3</span><span><b className="soft">Salida:</b> otro hilo remuestrea el resultado a la frecuencia del dispositivo de salida, aplica volumen y lo publica en un ring acotado por bloques completos; el callback de reproducción solo consume o rellena con silencio y contabiliza cortes como episodios. Si eliges un dispositivo virtual (VB-CABLE, VoiceMeeter…), la voz convertida llega a las apps que escuchen su entrada.</span></div>
+                <div className="row-top"><span className="step-num">4</span><span><b className="soft">Rendimiento y modos:</b> el modo <b>Automático</b> parte de CPU/CUDA/DirectML reales, calibra con mediciones y ajusta bloque/contexto con histéresis; si la inferencia supera el tiempo real incluso con bloques grandes lo indica con claridad. El modo <b>Manual</b> respeta tus valores (bloque 100–2000 ms, crossfade y contexto). El pitch automático, opcional, recomienda unos semitonos estables a partir de la F0 de entrada y queda bloqueado; el pitch manual se conserva siempre.</span></div>
               </div>
               <div className="divider" />
               <div className="row wrap gap-8">
