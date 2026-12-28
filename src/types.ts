@@ -24,6 +24,10 @@ export interface RealtimeSettings {
   extraMs: number;
   monitor: boolean;
   monitorGain: number;
+  autoConfig: boolean;
+  vadEnabled: boolean;
+  pitchAuto: boolean;
+  f0Method: string;
 }
 
 export interface TtsDefaults {
@@ -279,11 +283,18 @@ export interface TtsEngineInfo {
   available: boolean;
   voices: number;
   description: string;
+  /** ready | not_installed | no_voices | incomplete | error */
+  status?: string;
+  statusLabel?: string;
+  reason?: string;
 }
 
 export interface TtsVoicesResponse {
   voices: TtsVoice[];
   engines: TtsEngineInfo[];
+  sapiStatus?: string;
+  piperStatus?: string;
+  refreshed?: boolean;
 }
 
 export interface Activity {
@@ -369,6 +380,76 @@ export interface ConversionBatch {
   results: ConversionResult[];
 }
 
+export interface RealtimeAutoConfig {
+  enabled: boolean;
+  device_kind?: string;
+  block_ms: number;
+  extra_ms: number;
+  crossfade_ms: number;
+  changes: number;
+  stable: boolean;
+  hardware_insufficient: boolean;
+  reason: string;
+}
+
+export interface RealtimePitchInfo {
+  enabled: boolean;
+  manual_pitch: number;
+  applied_semitones: number;
+  recommended_semitones: number | null;
+  last_median_f0_hz: number | null;
+  locked: boolean;
+  voiced_ms?: number;
+  threshold_hz?: number;
+  reason: string;
+}
+
+export interface RealtimeWorkerStats {
+  type?: string;
+  frames?: number;
+  blocks?: number;
+  silence_skipped?: number;
+  infer_ms?: number;
+  avg_infer_ms?: number;
+  p50_infer_ms?: number;
+  p95_infer_ms?: number;
+  process_ms?: number;
+  avg_process_ms?: number;
+  realtime_factor?: number;
+  avg_realtime_factor?: number;
+  p50_realtime_factor?: number;
+  p95_realtime_factor?: number;
+  block_ms_effective?: number;
+  breakdown_avg_ms?: Record<string, number>;
+  breakdown_last_ms?: Record<string, number>;
+  config?: Record<string, unknown>;
+  f0_last_median_hz?: number | null;
+  auto_config?: RealtimeAutoConfig;
+  pitch?: RealtimePitchInfo;
+  pitch_used?: number;
+  f0_method?: string;
+  f0_methods_available?: string[];
+  seq_duplicates_ignored?: number;
+  device?: string;
+  device_kind?: string;
+  [key: string]: unknown;
+}
+
+export interface RealtimeConfigSnapshot {
+  kind?: string;
+  block_ms?: number;
+  block_ms_effective?: number;
+  block_frame_16k?: number;
+  extra_ms?: number;
+  crossfade_ms?: number;
+  reason?: string;
+  auto_config?: RealtimeAutoConfig;
+  pitch?: RealtimePitchInfo;
+  pitch_used?: number;
+  f0_method?: string;
+  [key: string]: unknown;
+}
+
 export interface RealtimeInfo {
   active: boolean;
   inputDevice: string;
@@ -379,7 +460,17 @@ export interface RealtimeInfo {
   blockMs: number;
   blockMsEffective: number;
   blockFrame16k: number;
+  extraMs?: number;
+  crossfadeMs?: number;
   latencyHintMs: number;
+  autoConfig?: RealtimeAutoConfig;
+  config?: RealtimeConfigSnapshot;
+  pitch?: RealtimePitchInfo;
+  pitchAuto?: boolean;
+  vadEnabled?: boolean;
+  f0Method?: string;
+  f0MethodsAvailable?: string[];
+  workerVersion?: string;
   engineDevice: string;
   monitor: boolean;
   record: boolean;
@@ -395,12 +486,22 @@ export interface RealtimeStats {
   inputRms: number;
   outputRms: number;
   latencyMs: number;
+  latencyPeakMs?: number;
+  processingMs?: number;
+  queuedMs?: number;
+  playbackBufferMs?: number;
   inferMs: number;
   underruns: number;
   overruns: number;
   dropped: number;
+  droppedInput?: number;
+  droppedPlayback?: number;
+  duplicates?: number;
   frames: number;
+  blocksSent?: number;
   elapsedSeconds: number;
+  worker?: RealtimeWorkerStats;
+  config?: RealtimeConfigSnapshot;
 }
 
 export interface RealtimeStatus {
@@ -424,6 +525,10 @@ export interface RealtimeParams {
   extraMs: number;
   monitor: boolean;
   record: boolean;
+  autoConfig: boolean;
+  vadEnabled: boolean;
+  pitchAuto: boolean;
+  f0Method: string;
 }
 
 export interface ModelIntegrity {
