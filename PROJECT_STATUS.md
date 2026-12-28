@@ -62,3 +62,18 @@ Ver [AUDITORIA_INICIAL.md](AUDITORIA_INICIAL.md). Estado tras beta.2:
 ## 5. Evidencias y publicación
 
 Ver [TEST_REPORT.md](TEST_REPORT.md) para comandos, fechas, resultados y evidencias (Rust, frontend, Python, E2E, entrenamiento real, persistencia de admin, portable y release).
+
+## 6. Rama `fix/tts-realtime-audio-optimization` (en revisión, sin integrar)
+
+**Estado:** cambios sin merge ni release; `main` intacta en `9d47227` (beta.2). Detalle completo
+en [docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_REAL.md).
+
+| Área | Implementado | Verificado | Notas |
+|---|---|---|---|
+| Corrección TTS («no existe») | Sí | **Sí** | Catálogo con estados/motivo, validación real motor/voz, recuperación de id huérfano, reconciliación con aviso, refresco SAPI, `generating` recuperado. Rust + frontend + E2E real (SAPI/Piper corto/largo/cambio de voz/MP3/persistencia). |
+| Tiempo real sin duplicados ni latencia acumulada | Sí | **Sí (CPU, sesión real)** | Secuencias 4/5 + control de flujo de 1 bloque en vuelo, slot último-gana, ring de 6 s con descarte por bloque completo, underruns por episodios, latencia medida. E2E: 0 duplicados, 8–9 descartes de entrada, grabación WAV válida, parada limpia. |
+| Configuración automática + manual | Sí | **Sí** | Automático con calibración por dispositivo, histéresis, techo y aviso honesto; Manual respeta bloque/contexto/crossfade/pitch. Persistida y compatible con ajustes antiguos. Reloj de CPU: RTF 2,5–3,9 (no alcanza tiempo real; se informa). |
+| Pitch automático + F0 | Sí | **Sí (AstraF0)** | Recomendación estable bloqueada (±12 st, referencia 155 Hz) separada del pitch manual; solo AstraF0 disponible (RMVPE/FCPE no incluidos). |
+| Pruebas | Sí | **Sí** | Rust 19/19 serial, frontend 21/21, Python 21/21, build OK, integración legacy + protocolo 4/5, E2E TTS/UI 11/11, sesiones reales auto/manual, compatibilidad importación/conversión. |
+| GPU CUDA/DirectML físico, VB-CABLE, escucha humana | — | **NO VERIFICADO** | Sin hardware NVIDIA ni cable virtual; sin revisión auditiva humana en este entorno. |
+| Almacén real | — | **Intacto** | Restaurado desde la copia previa tras un incidente de bootstrap en pruebas; verificado con `integrity_check` y recuentos originales. |

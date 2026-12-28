@@ -2,7 +2,61 @@
 
 Todas las fechas en UTC. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versionado semántico.
 
-## [1.0.0-beta.2] — 2026-12-28
+## [No publicada] – Rama `fix/tts-realtime-audio-optimization` (2026-12-28)
+
+Cambios en revisión sobre `1.0.0-beta.2`; no integrados en `main` ni publicados. Detalle en
+[docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_REAL.md).
+
+### Corregido
+
+- **TTS «El TTS seleccionado no existe»:** recuperación de ids de borrador huérfanos creando un
+  elemento nuevo (autosave y generación), validación real de motor/voz contra el catálogo,
+  reconciliación reactiva de motor/voz/idioma con avisos visibles, limpieza del `currentId`
+  inexistente al cargar historial, refresco real de voces SAPI (invalida caché) y recuperación
+  de elementos `generating` colgados al cerrar. Estados de motor claros: listo, no instalado,
+  sin voces/modelos, dependencias incompletas, error.
+- **Tiempo real — desbordamientos y latencia acumulada:** el relay ya no bloquea en red; máximo
+  un bloque en vuelo en el worker con slot de último-gana para el audio capturado (los bloques
+  obsoletos se descartan y contabilizan); hilo escritor único con condvar; ring de salida de
+  6 s con descarte por bloque completo y margen de 4000 ms; underruns contados como episodios.
+- **Tiempo real — repetición de fragmentos:** secuencias lógicas (`seq u64`) en el nuevo
+  protocolo 4/5 (retrocompatible con 2/3); el worker ignora secuencias repetidas/antiguas y
+  Rust rechaza salidas duplicadas o que no correspondan al bloque en vuelo.
+- **Latencia:** se mide de extremo a extremo (bloque capturado + edad hasta salida del worker +
+  cola de reproducción) y se muestra media y pico; la latencia algorítmica de bloque + SOLA se
+  informa aparte.
+
+### Añadido
+
+- **Configuración automática de tiempo real** con modo Automático/Manual explícito: elección
+  inicial por dispositivo (CPU 1200/500 ms, CUDA 250/750, DirectML 400/500), adaptación con
+  histéresis/cooldown, subida si >85 %, bajada solo con margen amplio, nunca vuelve a un bloque
+  fallido, aviso de `hardware_insufficient` con motivo y feedback de cortes. El modo Manual
+  conserva y respeta siempre los controles del usuario; ambos se persisten.
+- **VAD por energía** (−55 dBFS) que omite la inferencia en silencio y drena la cola de
+  crossfade una sola vez; **crossfade SOLA + vocoder de fase** con fallback temporal,
+  reasignación en caliente preservando contexto y precalentamiento forzado (conceptos adaptados
+  de Applio, MIT, atribuidos en `engines/worker/THIRD_PARTY_NOTICES.md`).
+- **Pitch automático opcional**, separado del algoritmo F0 y del pitch manual: recomendación
+  estable bloqueada una vez por sesión a partir de la F0 mediana de entrada (referencia 155 Hz,
+  límite ±12 st); el control manual −24…+24 se conserva. Único algoritmo F0 disponible:
+  AstraF0 (RMVPE/FCPE no incluidos en el runtime y no simulados).
+- **Diagnóstico agregado** en la UI: configuración usada, RTF, p50/p95, desglose
+  HuBERT/índice/pitch/prep/modelo/remuestreo, bloques, silencio omitido, descartes de
+  entrada/salida, duplicados rechazados, cola y avisos honestos de hardware insuficiente.
+- **Pruebas nuevas:** unitarias Rust de colas/secuencias/duplicados/buffers/latencia/persistencia
+  auto-manual, TTS (Rust+frontend), frontend de modo automático/manual, Python de política
+  automática/pitch, integración real del protocolo 4/5 y E2E focalizadas de TTS, sesiones
+  reales de tiempo real y compatibilidad de conversión.
+
+### Limitaciones conocidas (NO VERIFICADO)
+
+- En CPU i5-6200U sin GPU la inferencia tarda 2,5–3,9× el bloque: no se alcanza tiempo real; el
+  sistema lo avisa y descarta audio obsoleto sin acumular latencia ni duplicar.
+- GPU CUDA/DirectML física, VB-CABLE y evaluación auditiva humana: **NO VERIFICADO** en este
+  entorno.
+
+## [1.0.0-beta.2] – 2026-12-28
 
 Versión de corrección sobre `1.0.0` (la etiqueta `v1.0.0` y su release se conservan intactos; `v1.0.0-beta.1` queda como referencia del commit original).
 
