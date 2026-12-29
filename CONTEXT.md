@@ -36,15 +36,16 @@ sobrescribir trabajo ajeno.
 - **Tecnologías:** Rust (Tauri 2), React 19 + TypeScript 5.9 + Vite 8, SQLite WAL, Python 3.12
   aislado (RVC WebUI `918fd76` MIT, PyTorch 2.4.1+cpu, AstraF0, HuBERT, FAISS, Piper 1.9),
   CPAL/Rubato, `sysinfo`, Argon2id + DPAPI, ffmpeg.
-- **Estado:** **`1.0.0-beta.3` integrada en `main` y en preparación de release** (merge
-  `5ca9a7c` de `fix/tts-realtime-audio-optimization`; tag/release en publicación). Se conservan
-  intactas las versiones anteriores: `1.0.0`, `v1.0.0-beta.1` (`f0219da`) y `v1.0.0-beta.2`
-  (tag `v1.0.0-beta.2` → `a00ac84`; release id `501324575`).
-- **Última actualización:** 2026-12-28.
-- **Último commit relevante:** `5ca9a7c` (merge de `fix/tts-realtime-audio-optimization` en
-  `main`) más el commit de versión/notas `1.0.0-beta.3`.
-- **Tarea en curso:** publicación y verificación de `v1.0.0-beta.3` (portable, release,
-  comprobaciones); ver secciones R y P y `docs/TTS_TIEMPO_REAL.md`.
+- **Estado:** **`1.0.0-beta.3` publicada y verificada como prerelease** (tag anotado
+  `v1.0.0-beta.3` → `8474fcd`; merge `5ca9a7c` de `fix/tts-realtime-audio-optimization` en
+  `main`; release id `501659233`). Se conservan intactas las versiones anteriores: `1.0.0`,
+  `v1.0.0-beta.1` (`f0219da`) y `v1.0.0-beta.2` (tag `v1.0.0-beta.2` → `a00ac84`; release id
+  `501324575`).
+- **Última actualización:** 2026-12-28 (publicación UTC 2026-12-29T00:21:49Z).
+- **Último commit relevante:** `8474fcd` (avisos de terceros en portable, etiquetado
+  `v1.0.0-beta.3`); antes `2f5e009` (versión/notas `1.0.0-beta.3`) y `5ca9a7c` (merge).
+- **Tarea en curso:** ninguna pendiente de la entrega beta.3; ver secciones R y P y
+  `docs/TTS_TIEMPO_REAL.md`. Pendiente opcional: escucha humana y validación en GPU/VB-CABLE.
 
 ## C. Descripción general
 
@@ -281,40 +282,45 @@ temporal vacío; la prueba genera credenciales aleatorias efímeras. Tras las pr
 
 ## P. Punto exacto de continuación
 
-**Estado de entrega: beta.2 verificada y publicada.** No hay tareas bloqueantes pendientes de esta misión.
+**Estado de entrega: beta.3 verificada y publicada.** No hay tareas bloqueantes pendientes de esta misión.
 
-1. **Última modificación:** publicación del release `v1.0.0-beta.2` (id `501324575`, prerelease)
-   con ZIP id `960282129` (1 277 789 927 bytes, SHA-256 `78b147ed79c050eade5eb6be7b2d806d6f4a3a2a76694fb4d3ac519dcb81f1ff`)
-   y `SHA256SUMS.txt` id `960375285`, ambos `uploaded`; verificación de que `v1.0.0` sigue intacto;
-   commit final de documentación en `main`.
-2. **Objetivo cumplido:** auditoría, reparación de procesos, progreso real, retirada de GitHub de
-   la app, administrador local + activación offline, créditos, pruebas reales, portable y release.
-3. **Archivos tocados:** ver historial Git (`aec52bc`, `096a053`, `615bcbe`, `c9b9b75`,
-   `b5ef2a5`, `4d22a85`, merge `a00ac84`, commit final de docs).
-4. **Conseguido:** Rust 12/12; frontend 6/6; Python 7/7; E2E 20/20 sobre binario final;
-   entrenamiento real 3 épocas con cancelación/reanudación y modelo v2 validado; cancelación con
-   progreso conservado y 0 Python en 1,23 s; persistencia admin/activación y bloqueo OK; portable
-   5/5; admin real inicializado (365 días) sin secretos en repo; release publicado y verificado.
+1. **Última modificación:** publicación del release `v1.0.0-beta.3` (id `501659233`, prerelease,
+   `published_at` 2026-12-29T00:21:49Z), tag anotado `v1.0.0-beta.3` → `8474fcd`, con ZIP id
+   `961736180` (1 277 917 762 bytes, SHA-256 `dd40860663015b84c8173f85db171ef933fed223bf1dd16b497ac4bc3acac11e`)
+   y `SHA256SUMS.txt` id `961768971`, ambos `uploaded` y digest API coincidente; portable 5/5;
+   `v1.0.0-beta.2` (id `501324575`) y `v1.0.0` (id `500337489`) intactos; commit final de
+   documentación en `main`.
+2. **Objetivo cumplido:** reparación TTS (catálogo/validación/recuperación y reconciliación),
+   optimización de tiempo real (secuencias, control de flujo, búferes, latencia medida, VAD,
+   vocoder de fase, modos Automático/Manual y pitch automático/F0), pruebas reales, portable y
+   release beta.3. Se conserva todo lo de beta.2 (administración, activación, procesos, progreso).
+3. **Archivos tocados:** ver historial Git (`04b7717`, `92c3ea9`, `8d891cd`, `2981e2b`, `947526d`,
+   `ed8420e`, merge `5ca9a7c`, `2f5e009`, `8474fcd` y commit final de docs).
+4. **Conseguido:** Rust 19/19 serial; frontend 21/21; Python 21/21; build release OK; integración
+   legacy y protocolo 4/5 OK; E2E TTS/UI 11/11; sesiones reales tiempo real auto/manual OK (0
+   duplicados, latencia medida, grabación verificada, sin huérfanos); compatibilidad conversión
+   WAV→MP3 OK; portable 5/5; release publicado y verificado.
 5. **Qué queda pendiente:** nada crítico. Opcional/futuro:
    - Verificar CUDA/DirectML físico y VB-CABLE en hardware adecuado (siguen **NO VERIFICADOS**).
-   - Medición formal de consumo CPU/RAM frente a v1.0.0 (métrica NO VERIFICADA; sin regresión
-     observada, con menos dependencias y sin worker de sincronización).
-   - Considerar backup/exportación de `security/` no aplica (DPAPI ligado al usuario); documentar
-     recuperación si el usuario cambia de cuenta Windows.
-6. **Errores abiertos conocidos:** solo limitaciones de hardware no disponible y la naturaleza no
-   inviolable de la protección offline.
-7. **Pruebas realizadas:** todas las de TEST_REPORT §§2–8.
-8. **Pruebas no ejecutadas:** CUDA, DirectML físico, VB-CABLE, benchmark formal de rendimiento.
-9. **Qué hacer si se continúa:** leer este CONTEXT y `TEST_REPORT.md`; para cambios futuros mantener
-   `process.rs`, `security.rs`, el cierre proactivo del worker al cancelar, `PeekNamedPipe` en el
-   worker y los eventos `PAR2_PROGRESS`; actualizar documentación y subir versión si se publica.
-10. **Archivos clave a revisar primero:** `TEST_REPORT.md`, `src-tauri/src/process.rs`,
-    `src-tauri/src/security.rs`, `src-tauri/src/training.rs`,
-    `engines/worker/training_worker.py`, `engines/rvc/train/train.py`,
-    `src/components/AdminPanel.tsx`, `scripts/publish_release.ps1`.
-11. **Decisiones a respetar:** sección I; no tocar `v1.0.0` ni `v1.0.0-beta.1`; no credenciales en
-    repo/docs/logs/artefactos; no publicar sin verificar; no `taskkill` ni PowerShell innecesario;
-    no romper el sondeo no bloqueante de stdin.
+   - Escucha humana subjetiva de las grabaciones reales (pendiente de revisión del usuario;
+     `test-output/realtime-session-recording.wav`).
+   - `ui-smoke.mjs` completo y sesión larga con GPU compatible.
+6. **Errores abiertos conocidos:** solo limitaciones de hardware no disponible, RTF > 1 en CPU
+   lenta y la naturaleza no inviolable de la protección offline.
+7. **Pruebas realizadas:** todas las de TEST_REPORT §§2–9.
+8. **Pruebas no ejecutadas:** escucha humana, CUDA, DirectML físico, VB-CABLE, `ui-smoke` completo.
+9. **Qué hacer si se continúa:** leer este CONTEXT y `TEST_REPORT.md`; mantener `process.rs`,
+   `security.rs`, cierre proactivo del worker, `PeekNamedPipe`, eventos `PAR2_PROGRESS`, y el
+   control de flujo/secuencias/autoconfig de tiempo real; actualizar documentación y subir versión
+   si se publica.
+10. **Archivos clave a revisar primero:** `TEST_REPORT.md`, `docs/TTS_TIEMPO_REAL.md`,
+    `src-tauri/src/realtime.rs`, `src-tauri/src/tts.rs`, `engines/worker/realtime_worker.py`,
+    `engines/worker/realtime_config.py`, `src-tauri/src/process.rs`, `src-tauri/src/security.rs`,
+    `src-tauri/src/training.rs`, `scripts/publish_release.ps1`.
+11. **Decisiones a respetar:** sección I; no tocar `v1.0.0`, `v1.0.0-beta.1` ni `v1.0.0-beta.2`;
+    no credenciales en repo/docs/logs/artefactos; no publicar sin verificar; no `taskkill` ni
+    PowerShell innecesario; no romper el sondeo no bloqueante de stdin; bootstrap de pruebas con
+    clave `storage_root` (snake_case) sin BOM.
 
 ## Q. Historial de actualizaciones
 
@@ -456,6 +462,15 @@ Detalle completo, diagnóstico, arquitectura y evidencias en **`docs/TTS_TIEMPO_
   Para futuras E2E: usar siempre la clave `storage_root` (snake_case).
 - **Commits:** `04b7717` TTS, `92c3ea9` worker/config, `8d891cd` Rust tiempo real,
   `2981e2b` UI tiempo real, `947526d` pruebas, más commit de documentación.
+- **Integración y release:** rama integrada en `main` con merge `5ca9a7c`; versión `1.0.0-beta.3`
+  en commit `2f5e009`; avisos de terceros incluidos en portable en commit `8474fcd` (etiquetado
+  `v1.0.0-beta.3`). Release `v1.0.0-beta.3` id `501659233` publicado como prerelease
+  (`published_at` 2026-12-29T00:21:49Z) con ZIP `Par2-RVC-Portable-1.0.0-beta.3.zip`
+  (1 277 917 762 bytes, id `961736180`, digest SHA-256
+  `dd40860663015b84c8173f85db171ef933fed223bf1dd16b497ac4bc3acac11e`) y `SHA256SUMS.txt`
+  (102 bytes, id `961768971`), ambos en estado `uploaded`; descarga HTTP verificada. Portable
+  extraído/copiado probado **5/5** (activación temporal, interfaz embebida, motor dentro del
+  portable, TTS Piper y conversión RVC real); almacén real intacto tras las pruebas. `v1.0.0`,
+  `v1.0.0-beta.1` y `v1.0.0-beta.2` (ids `500337489` y `501324575`) siguen intactos.
 - **Pendiente / continuación:** escucha humana de `test-output/realtime-session-recording.wav`;
-  sesión larga y `ui-smoke` completo en equipo con GPU; no integrar en `main` ni publicar
-  release sin autorización.
+  sesión larga y `ui-smoke` completo en equipo con GPU.

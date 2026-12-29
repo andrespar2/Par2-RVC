@@ -242,6 +242,8 @@ Audio Device disponibles. Detalle técnico en [docs/TTS_TIEMPO_REAL.md](docs/TTS
 | E2E `tests/e2e/tts-realtime-fix.mjs` (app release, temporal verificado) | **11/11 OK** | `test-output/tts-realtime-fix-results.json`: catálogo real con estados, SAPI corto/largo, Piper es/en/MP3, errores claros, id huérfano en autosave/generate, UI reconcilia selección inválida con aviso y sintetiza, persistencia tras recargar, controles auto/manual/VAD/pitch/AstraF0 |
 | E2E `tests/e2e/realtime-session-fix.mjs` (app release, temporal verificado) | **OK** | `test-output/realtime-session-fix-results.json` y `test-output/realtime-session-recording.wav` |
 | E2E `tests/e2e/compat-fix.mjs` (importar modelo/dataset + conversión real) | **OK** | `test-output/compat-fix-results.json`: 4 audios importados; WAV→MP3 9,09 s en 58 s CPU; registrado en Grabaciones |
+| Portable extraído/copiado `portable-check.mjs` | **5/5 OK** | `test-output/portable-results.json`: activación temporal, interfaz embebida, motor dentro del portable, TTS Piper y conversión RVC real; almacén real intacto |
+| Release GitHub `v1.0.0-beta.3` | **Publicado y verificado** | id `501659233`, prerelease, `draft=false`, publicado 2026-12-29T00:21:49Z; ZIP `1 277 917 762` bytes id `961736180` digest `sha256:dd40860663015b84c8173f85db171ef933fed223bf1dd16b497ac4bc3acac11e`; `SHA256SUMS.txt` id `961768971`; ambos `uploaded`; `v1.0.0` y `v1.0.0-beta.2` intactos |
 | Escucha humana, GPU CUDA/DirectML física, VB-CABLE | **NO VERIFICADO** | hardware ausente / sin escucha subjetiva en este entorno |
 
 ### 9.2 Sesiones reales de tiempo real (E2E sobre el binario release)
@@ -292,5 +294,13 @@ cero duplicados, latencia medida y aviso de hardware insuficiente); el vocoder d
 - **`ui-smoke.mjs` completo:** no se re-ejecutó entero en esta pasada; se actualizó el paso de
   tiempo real para pulsar «Manual» antes de fijar el bloque. Las E2E focalizadas cubren TTS,
   sesiones reales y compatibilidad de conversión/importación.
+- **Integración y publicación (2026-12-28 local / 2026-12-29 UTC):** rama integrada en `main`
+  con merge `5ca9a7c`; versión `1.0.0-beta.3` (`2f5e009`), avisos de terceros en el portable
+  (`8474fcd`, tag anotado `v1.0.0-beta.3`); `git push origin main` y etiqueta publicados; release
+  `v1.0.0-beta.3` id `501659233` como prerelease con ZIP y `SHA256SUMS.txt` en estado `uploaded`
+  y digest API coincidente (ver tabla §9.1). `cargo test --lib` serial 19/19, `npm test` 21/21,
+  Python 21/21 y `cargo fmt --check` OK repetidos tras subir la versión; ZIP portable contiene
+  `THIRD_PARTY_NOTICES.md`, `docs/TTS_TIEMPO_REAL.md`, worker nuevo y `LEEME.txt` con beta.3, y
+  pasó `portable-check.mjs` 5/5.
 - **Pendiente:** escucha humana de `test-output/realtime-session-recording.wav`, sesión larga
-  y `ui-smoke` completo en equipo con GPU; no integrar ni publicar sin autorización.
+  y `ui-smoke` completo en equipo con GPU.

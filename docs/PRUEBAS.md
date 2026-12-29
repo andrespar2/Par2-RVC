@@ -120,6 +120,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0
 - Etiquetas previas conservadas (`v1.0.0`, `v1.0.0-beta.1`) y nueva etiqueta anotada de beta.2.
 - Commits en español con cambios lógicos; sin credenciales ni datos personales en el historial ni en los artefactos.
 - Release `v1.0.0-beta.2` como **prerelease** con ZIP portable + `SHA256SUMS.txt`; API de GitHub: `draft=false`, `prerelease=true`, recursos en estado `uploaded` y digest SHA-256 coincidente.
+- Release `v1.0.0-beta.3` (id `501659233`) como **prerelease** con ZIP `Par2-RVC-Portable-1.0.0-beta.3.zip` (1 277 917 762 bytes, digest `sha256:dd40860663015b84c8173f85db171ef933fed223bf1dd16b497ac4bc3acac11e`) y `SHA256SUMS.txt`, ambos `uploaded`; `v1.0.0`, `v1.0.0-beta.1` y `v1.0.0-beta.2` intactos. Portable verificado 5/5 (`test-output/portable-results.json`).
 
 ## 9. Rastreo de secretos antes de publicar
 

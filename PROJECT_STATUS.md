@@ -2,7 +2,7 @@
 
 **Última actualización:** 2026-12-28 (UTC).
 
-**Versión en publicación (prerelease):** `1.0.0-beta.3` (merge `5ca9a7c` en `main`, rama integrada `fix/tts-realtime-audio-optimization`; tag/release en curso).
+**Versión publicada (prerelease):** `1.0.0-beta.3` (tag `v1.0.0-beta.3` → `8474fcd`; merge `5ca9a7c` en `main`; release id `501659233`; rama integrada `fix/tts-realtime-audio-optimization`).
 
 **Versión publicada previa (prerelease):** `1.0.0-beta.2` (tag `v1.0.0-beta.2` → `a00ac84`; release id `501324575`).
 
@@ -65,10 +65,11 @@ Ver [AUDITORIA_INICIAL.md](AUDITORIA_INICIAL.md). Estado tras beta.2:
 
 Ver [TEST_REPORT.md](TEST_REPORT.md) para comandos, fechas, resultados y evidencias (Rust, frontend, Python, E2E, entrenamiento real, persistencia de admin, portable y release).
 
-## 6. Rama `fix/tts-realtime-audio-optimization` (en revisión, sin integrar)
+## 6. Rama `fix/tts-realtime-audio-optimization` (integrada en `1.0.0-beta.3`)
 
-**Estado:** cambios sin merge ni release; `main` intacta en `9d47227` (beta.2). Detalle completo
-en [docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_REAL.md).
+**Estado:** integrada en `main` (merge `5ca9a7c`) y publicada como **prerelease `v1.0.0-beta.3`**
+(id `501659233`, tag `v1.0.0-beta.3` → `8474fcd`). `v1.0.0`, `v1.0.0-beta.1` y `v1.0.0-beta.2`
+siguen intactos. Detalle completo en [docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_REAL.md).
 
 | Área | Implementado | Verificado | Notas |
 |---|---|---|---|
@@ -79,3 +80,5 @@ en [docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_REAL.md).
 | Pruebas | Sí | **Sí** | Rust 19/19 serial, frontend 21/21, Python 21/21, build OK, integración legacy + protocolo 4/5, E2E TTS/UI 11/11, sesiones reales auto/manual, compatibilidad importación/conversión. |
 | GPU CUDA/DirectML físico, VB-CABLE, escucha humana | — | **NO VERIFICADO** | Sin hardware NVIDIA ni cable virtual; sin revisión auditiva humana en este entorno. |
 | Almacén real | — | **Intacto** | Restaurado desde la copia previa tras un incidente de bootstrap en pruebas; verificado con `integrity_check` y recuentos originales. |
+| Paquete portable beta.3 | Sí | **5/5** | Activación temporal, interfaz embebida, motor dentro del portable, TTS Piper y conversión RVC real (`test-output/portable-results.json`). |
+| Publicación GitHub prerelease beta.3 | Sí | **Verificado** | Release `v1.0.0-beta.3` id `501659233`, prerelease, `draft=false`, publicado 2026-12-29T00:21:49Z; ZIP 1 277 917 762 bytes id `961736180` digest `sha256:dd408606…acac11e` y `SHA256SUMS.txt` id `961768971`, ambos `uploaded`. |
