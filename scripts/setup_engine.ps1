@@ -30,7 +30,7 @@ $pythonDir = Join-Path $runtime "python"
 $rvcDir = Join-Path $Root "engines\rvc"
 New-Item -ItemType Directory -Force -Path $runtime | Out-Null
 
-Write-Host "[1/4] Python 3.12 standalone..."
+Write-Host "[1/5] Python 3.12 standalone..."
 if ($RecreatePython -and (Test-Path $pythonDir)) { Remove-Item $pythonDir -Recurse -Force }
 if (-not (Test-Path (Join-Path $pythonDir "python.exe"))) {
     & $uv python install 3.12
@@ -45,15 +45,19 @@ if (Test-Path $managedMarker) { Remove-Item $managedMarker -Force }
 $py = Join-Path $pythonDir "python.exe"
 & $py --version
 
-Write-Host "[2/4] Dependencias del motor (puede tardar varios minutos)..."
+Write-Host "[2/5] Dependencias del motor (puede tardar varios minutos)..."
 & $uv pip install --index-strategy unsafe-best-match --python $py -r (Join-Path $Root "engines\requirements-engine.txt")
 if ($LASTEXITCODE -ne 0) { throw "Fallo la instalacion de dependencias del motor" }
 
-Write-Host "[3/4] Pesos oficiales, ffmpeg y voces Piper..."
+Write-Host "[3/5] Pesos oficiales, ffmpeg y voces Piper..."
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "download_engine_assets.ps1") -Root $Root
 if ($LASTEXITCODE -ne 0) { throw "Fallo la descarga de activos del motor" }
 
-Write-Host "[4/4] Carpetas de trabajo de RVC..."
+Write-Host "[4/5] Pesos de motores de audio abiertos (Demucs y RNNoise)..."
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "download_audio_models.ps1") -Root $Root
+if ($LASTEXITCODE -ne 0) { throw "Fallo la descarga de modelos de audio" }
+
+Write-Host "[5/5] Carpetas de trabajo de RVC..."
 foreach ($d in @("assets\weights", "assets\indices", "logs")) {
     New-Item -ItemType Directory -Force -Path (Join-Path $rvcDir $d) | Out-Null
 }

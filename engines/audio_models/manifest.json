@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "models": {
+    "demucs_htdemucs": {
+      "engine": "demucs",
+      "model": "htdemucs",
+      "file": "demucs/955717e8-8726e21a.th",
+      "yaml": "demucs/htdemucs.yaml",
+      "url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th",
+      "size": 84141911,
+      "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+      "license": "MIT",
+      "sources": ["drums", "bass", "other", "vocals"]
+    },
+    "demucs_htdemucs_6s": {
+      "engine": "demucs",
+      "model": "htdemucs_6s",
+      "file": "demucs/5c90dfd2-34c22ccb.th",
+      "yaml": "demucs/htdemucs_6s.yaml",
+      "url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th",
+      "size": 54996327,
+      "sha256": "34c22ccb381c6f9fdbf324f04e1e2fe21aaaf293f5ded163a162697ff9a02ddd",
+      "license": "MIT",
+      "sources": ["drums", "bass", "other", "vocals", "guitar", "piano"]
+    },
+    "rnnoise_bd": {
+      "engine": "rnnoise",
+      "model": "bd.rnnn",
+      "file": "rnnoise/bd.rnnn",
+      "url": "https://raw.githubusercontent.com/GregorR/rnnoise-models/master/beguiling-drafter-2018-08-30/bd.rnnn",
+      "size": 299693,
+      "sha256": "ae3f7411e1e6a884f839a4a145c394408398f09854dbc1216ee02faafc98a17b",
+      "license": "BSD-3-Clause / modelos sin copyright",
+      "sample_rate": 48000,
+      "channels": 1
+    }
+  }
+}
