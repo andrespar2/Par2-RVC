@@ -1,8 +1,8 @@
-# Informe de pruebas — Par2 RVC 1.0.0-beta.3
+# Informe de pruebas — Par2 RVC 1.1.0-beta.1
 
-**Fecha:** 2026-12-28 (UTC).  
+**Fecha:** 2026-12-30 (UTC).  
 **Entorno:** Windows 10 Pro 19045 x64 · Intel Core i5-6200U (2 núcleos / 4 hilos) · 7,9 GB RAM · Intel HD Graphics 520 · **sin GPU NVIDIA/CUDA** · **sin VB-CABLE**.  
-**Ramas:** `fix/auditoria-beta2` (beta.2, histórico §§1–8) y `fix/tts-realtime-audio-optimization` integrada en `main` para **1.0.0-beta.3** (§9). **Desarrollado por:** andrespar2.
+**Ramas:** `fix/auditoria-beta2` (beta.2, histórico §§1–8), `fix/tts-realtime-audio-optimization` (beta.3, §9) y `feat/audio-engines-and-optimization` (1.1.0-beta.1, §10). **Desarrollado por:** andrespar2.
 
 > Solo se marca como verificado lo ejecutado realmente en este entorno. Lo que depende de hardware ausente se indica como **NO VERIFICADO**. Las credenciales reales del administrador no aparecen en este informe ni en ningún archivo del repositorio.
 
@@ -304,3 +304,70 @@ cero duplicados, latencia medida y aviso de hardware insuficiente); el vocoder d
   pasó `portable-check.mjs` 5/5.
 - **Pendiente:** escucha humana de `test-output/realtime-session-recording.wav`, sesión larga
   y `ui-smoke` completo en equipo con GPU.
+
+## 10. Motores de audio open source y optimización — rama `feat/audio-engines-and-optimization` (1.1.0-beta.1)
+
+Rama creada desde `main` `474ca87` (beta.3). Detalle de investigación, licencias y arquitectura en
+[docs/MOTORES_AUDIO.md](docs/MOTORES_AUDIO.md). Motores integrados: **Demucs 4.1.0 (MIT)** para separación de
+pistas y **RNNoise (BSD-3)** vía `arnndn` del FFmpeg del runtime para reducción de ruido; se mantiene el motor
+RVC + AstraF0 existente para tiempo real.
+
+### 10.1 Resultados automáticos
+
+| Prueba | Resultado | Evidencia |
+|---|---|---|
+| `cargo test --lib -- --test-threads=1` | **23/23 OK** (14,09 s) | 19 previas + 4 de `audio_tools` (validación, modelos/modos, manifiesto, integridad SHA-256) |
+| `cargo fmt -- --check` | **OK** | sin diferencias |
+| `npm test` | **25/25 OK** | 21 previas + 4 de `audioToolsState` |
+| `npm run build` | **OK** | bundle inicial 491,81 KB + páginas lazy 15,1/15,3 KB |
+| `python -m unittest discover -s engines\worker\tests` | **27/27 OK** | 21 previas + 6 de `audio_tools_worker` (filtros, mezcla, pistas, nombres) |
+| `scripts\download_audio_models.ps1` | **OK** | Descarga/reanudación y verificación de tamaño/SHA-256 de 2 pesos Demucs y `bd.rnnn` |
+
+### 10.2 Integración real de motores (`audio_tools_real.py` → `test-output/audio-tools-results.json`)
+
+| Escenario | Resultado | Datos medidos |
+|---|---|---|
+| Separación 2 pistas, entrada MP3 estéreo, salida WAV (`htdemucs`, Rápida) | **OK** | 31,7 s; 2 pistas (Voz/Instrumental) finitas con energía; progreso monotónico hasta 100 % |
+| Separación 6 pistas, entrada WAV mono 16 kHz, salida FLAC (`htdemucs_6s`, Rápida) | **OK** | 31,1 s; 6 pistas a 44,1 kHz estéreo (voz, batería, bajo, otros, guitarra, piano) |
+| Separación 4 pistas, entrada WAV estéreo, salida MP3 (`htdemucs`, Rápida) | **OK** | 30,5 s; 4 pistas MP3 válidas |
+| Reducción ruido estéreo 48 kHz, intensidad 100 % (WAV) | **OK** | 1,63 s; duración exacta 479 539 muestras; SNR 0,94 → 6,90 dB (**+5,96 dB**) |
+| Reducción ruido entrada MP3, intensidad 40 %, salida WAV estéreo 44,1 kHz | **OK** | 1,72 s; 440 576 muestras exactas |
+| Reducción ruido intensidad 0 %, salida FLAC mono 44,1 kHz | **OK** | 0,75 s; correlación 1,00000 con el original |
+
+### 10.3 E2E sobre la app release (`tests/e2e/audio-tools-fix.mjs` → `test-output/audio-tools-e2e-results.json`)
+
+- Almacén y seguridad temporales verificados (`storageRoot` temporal); 0 errores de consola.
+- **Motores/modelos:** `get_audio_tools_info` con Demucs 4.1.0 y RNNoise disponibles; `htdemucs` ofrece 2/4 pistas
+  (no 6) y `htdemucs_6s` ofrece 2/4/6; la UI refleja los mismos modelos/modos.
+- **Separación desde la UI:** `htdemucs`, 2 pistas, Rápida, WAV → **57 s**; tarjeta «Pistas separadas» con Voz e
+  Instrumental, 2 pistas registradas en Grabaciones (`source=separation`, marca IA) y archivos existentes.
+- **Reducción de ruido desde la UI:** archivo WAV 22 050 Hz mono → **2 s**; comparación original/procesado visible,
+  registro `source=denoise`; frecuencia 22 050 Hz, 1 canal y duración con diferencia **0,000 s**.
+- Tras terminar, `get_audio_tools_info.busy=false`; sin procesos worker huérfanos. Almacén real intacto
+  (recuentos originales verificados).
+
+### 10.4 Recursos y comparación de peso
+
+- **Recursos medidos de los workers nuevos** (`test-output/audio-tools-resources.json`):
+  - Separación `htdemucs` 4 s estéreo 2 pistas Rápida: 27,9 s pared, 43,6 s CPU, pico working set 1 014 MB
+    (privado 1 345 MB).
+  - RNNoise 10 s estéreo: 1,13 s pared, 0,36 s CPU, pico working set 33 MB (privado 120 MB).
+- **Tamaño:** runtime del repo 2 542,6 → 2 434,9 MB (−107,7 MB por retirar `opencv-python-headless` no usado);
+  exclusiones nuevas del portable: `pip`/`wheel` 10,1 MB + `tests` de terceros 48,7 MB (−58,8 MB); modelos nuevos
+  Demucs+RNNoise +139,4 MB; ejecutable 15 469 568 → 15 810 560 B; bundle JS inicial 519,76 → 491,81 KB (−28 KB) y
+  páginas nuevas bajo demanda. ZIP portable y release: ver §10.5.
+- **Funcionamiento independiente:** los pesos y el código de ambos motores se copian al paquete portable
+  (`engines/audio_models`, `engines/worker/audio_tools_worker.py`, runtime con `demucs`) y se usan sin conexión.
+  No hay descargas en tiempo de ejecución para estas funciones.
+
+### 10.5 Portable y publicación
+
+- **Portable:** pendiente de ejecución en esta ronda de documentación (se completará tras generar el paquete y el
+  release; resultados reales se añadirán en el commit de verificación final).
+- **Release:** pendiente de publicación; se documentará id, tag, tamaño, SHA-256 y digest API.
+
+### 10.6 Limitaciones / NO VERIFICADO
+
+- Escucha auditiva humana de separación y reducción de ruido: **NO VERIFICADO** (métricas objetivas sí).
+- GPU CUDA/DirectML física y VB-CABLE: **NO VERIFICADO**; Demucs usa CPU.
+- Audios muy largos (>30 min) no probados en este hardware (memoria proporcional a la duración; Demucs segmenta).

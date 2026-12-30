@@ -36,16 +36,15 @@ sobrescribir trabajo ajeno.
 - **Tecnologías:** Rust (Tauri 2), React 19 + TypeScript 5.9 + Vite 8, SQLite WAL, Python 3.12
   aislado (RVC WebUI `918fd76` MIT, PyTorch 2.4.1+cpu, AstraF0, HuBERT, FAISS, Piper 1.9),
   CPAL/Rubato, `sysinfo`, Argon2id + DPAPI, ffmpeg.
-- **Estado:** **`1.0.0-beta.3` publicada y verificada como prerelease** (tag anotado
-  `v1.0.0-beta.3` → `8474fcd`; merge `5ca9a7c` de `fix/tts-realtime-audio-optimization` en
-  `main`; release id `501659233`). Se conservan intactas las versiones anteriores: `1.0.0`,
-  `v1.0.0-beta.1` (`f0219da`) y `v1.0.0-beta.2` (tag `v1.0.0-beta.2` → `a00ac84`; release id
-  `501324575`).
-- **Última actualización:** 2026-12-28 (publicación UTC 2026-12-29T00:21:49Z).
-- **Último commit relevante:** `8474fcd` (avisos de terceros en portable, etiquetado
-  `v1.0.0-beta.3`); antes `2f5e009` (versión/notas `1.0.0-beta.3`) y `5ca9a7c` (merge).
-- **Tarea en curso:** ninguna pendiente de la entrega beta.3; ver secciones R y P y
-  `docs/TTS_TIEMPO_REAL.md`. Pendiente opcional: escucha humana y validación en GPU/VB-CABLE.
+- **Estado:** **`1.1.0-beta.1` en preparación de release** en la rama
+  `feat/audio-engines-and-optimization` (desde `main` `474ca87`, beta.3). Se conservan intactas
+  las versiones publicadas `1.0.0`, `1.0.0-beta.1`, `1.0.0-beta.2` y `1.0.0-beta.3` (tag `v1.0.0-beta.3`
+  → `8474fcd`, release id `501659233`).
+- **Última actualización:** 2026-12-30.
+- **Último commit relevante:** rama `feat/audio-engines-and-optimization` con motores Demucs/RNNoise,
+  nuevas secciones de audio y optimización de peso (ver sección T).
+- **Tarea en curso:** construir/probar el portable y publicar `v1.1.0-beta.1`; ver sección T y
+  `docs/MOTORES_AUDIO.md`. Pendientes NO VERIFICADOS: escucha humana, GPU física y VB-CABLE.
 
 ## C. Descripción general
 
@@ -474,3 +473,61 @@ Detalle completo, diagnóstico, arquitectura y evidencias en **`docs/TTS_TIEMPO_
   `v1.0.0-beta.1` y `v1.0.0-beta.2` (ids `500337489` y `501324575`) siguen intactos.
 - **Pendiente / continuación:** escucha humana de `test-output/realtime-session-recording.wav`;
   sesión larga y `ui-smoke` completo en equipo con GPU.
+
+## T. Rama `feat/audio-engines-and-optimization` — versión `1.1.0-beta.1` (2026-12-30)
+
+Detalle completo en **`docs/MOTORES_AUDIO.md`**; resultados en `TEST_REPORT.md` §10.
+
+- **Estado inicial:** `main` limpia en `474ca87` (beta.3, release `501659233`), rama nueva creada
+  desde ahí. No se tocaron versiones publicadas.
+- **Investigación y selección:**
+  - Tiempo real: se mantiene el motor **RVC-Project WebUI + AstraF0** ya integrado y distribuido
+    en el runtime privado (MIT, commit `918fd76`). Applio (MIT) sigue como referencia atribuida;
+    w-okada/voice-changer se descartó (`NOASSERTION`, dependencias pesadas). No hay un segundo
+    motor de tiempo real para evitar conflictos de audio/GPU y peso.
+  - Separación: **Demucs 4.1.0 (MIT, Meta/Facebook Research)** frente a UVR/BS-RoFormer. Solo
+    4 paquetes pequeños, comparte PyTorch CPU y modelos oficiales `htdemucs` (84,1 MB, 4 fuentes) y
+    `htdemucs_6s` (55,0 MB, 6 fuentes con guitarra/piano).
+  - Ruido: **RNNoise (BSD-3)** vía filtro `arnndn` del ffmpeg 4.3.2 ya incluido + modelo `bd.rnnn`
+    (299 693 B, rnnoise-models, sin copyright). DeepFilterNet (dual MIT/Apache) se descartó porque
+    `deepfilternet` exige `deepfilterlib==0.5.6` sin rueda Windows cp312 y su CLI requiere un
+    modelo `.tar.gz` no publicado en el release.
+- **Modelos y distribución:** `engines/audio_models/{demucs,rnnoise,LICENSES}` + `manifest.json`
+  + README; pesos `*.th`/`*.rnnn` ignorados por Git y descargados con SHA-256 por
+  `scripts/download_audio_models.ps1` (llamado desde `scripts/setup_engine.ps1`).
+  `scripts/build_portable.ps1` valida y copia `engines/audio_models` al paquete portable: todo
+  funciona sin conexión y sin instalar Python.
+- **Arquitectura:** Rust `audio_tools.rs` + `commands/audio_tools.rs` (`get_audio_tools_info`,
+  `separate_audio`, `denoise_audio`, `cancel_audio_tool`), `AudioToolsManager` en `AppState`,
+  `audio_tools_worker.py` (Demucs `Separator` con callback de bloques para progreso real; RNNoise
+  por ffmpeg con `-progress pipe:1`, grafo por canal a 48 kHz, retardo de 479 muestras compensado,
+  mezcla seco/húmedo por intensidad y recorte a duración exacta). Eventos `audio://progress`,
+  proceso registrado en `process.rs`, cancelación y `shutdown` al salir, temporales en
+  `storage/tmp/audio-<uuid>` borrados siempre. Registro en Grabaciones (`source=separation|denoise`).
+  Recurso compartido: una tarea pesada a la vez; `audio_tools::ensure_resources_free` rechaza si
+  hay entrenamiento/tiempo real/conversión y esas tareas rechazan si hay una tarea de audio activa.
+- **UI:** nuevas secciones **Separación de pistas** (`SeparationPage.tsx`) y **Reducción de ruido**
+  (`DenoisePage.tsx`) bajo grupo «Audio», con selector de archivo/modelo/modos soportados/calidad/
+  formato/carpeta, progreso real, cancelación, reproductores de resultados/comparación y apertura
+  de carpeta. Cargadas con `React.lazy`/`Suspense`; Grabaciones añade filtros y etiquetas de origen.
+- **Dependencias:** Python `demucs==4.1.0`, `sphn==0.2.2`, `julius==0.2.8`, `lameenc==1.9.0`
+  (MIT); retirada `opencv-python-headless` (no importada en `engines/rvc` ni `engines/worker`).
+  Sin dependencias nuevas en Cargo ni npm. Licencias en `engines/audio_models/LICENSES/`.
+- **Optimización de peso/rendimiento:** runtime 2 542,6 → 2 434,9 MB (−107,7 MB); empaquetado
+  excluye además `pip`/`wheel` (10,1 MB) y `tests` de terceros (48,7 MB); bundle JS inicial
+  519,76 → 491,81 KB (−28 KB); ZIP portable añade 139,4 MB de modelos pero queda ≈ al de beta.3
+  (ver `TEST_REPORT.md` §10.5 para cifra final); ejecutable 15,47 → 15,81 MB. Recursos medidos:
+  separación 4 s/2 pistas Rápida = 27,9 s pared, 43,6 s CPU, pico WS 1 014 MB; RNNoise 10 s =
+  1,13 s pared, 0,36 s CPU, pico WS 33 MB.
+- **Pruebas reales:** Rust 23/23 serial; frontend 25/25; Python 27/27; `audio_tools_real.py` 6/6
+  escenarios OK (separación MP3→WAV 2 pistas 31,7 s; 6s mono 16k→FLAC 6 pistas 31,1 s; 4 pistas
+  WAV→MP3 30,5 s; RNNoise 48k estéreo SNR 0,94→6,90 dB en 1,63 s; MP3 intensidad 40 % en 1,72 s;
+  intensidad 0 % FLAC correlación 1,0); E2E app release `audio-tools-fix.mjs` OK (separación UI 57 s,
+  ruido UI 2 s, frecuencia/canales/duración exactos, 0 errores de consola, almacén real intacto).
+  Portable y publicación: ver §10.5 de TEST_REPORT y este mismo apartado tras verificarlos.
+- **Pendientes / NO VERIFICADO:** escucha auditiva humana; GPU CUDA/DirectML física; VB-CABLE;
+  audios muy largos (>30 min) no probados; Demucs se ejecuta en CPU.
+- **Continuación:** tras publicar `v1.1.0-beta.1`, no tocar versiones anteriores; para añadir
+  modelos, actualizar `engines/audio_models/manifest.json`, el script de descarga y
+  `audio_tools.rs`/`audio_tools_worker.py` manteniendo los SHA-256; si se dispone de GPU, evaluar
+  CUDA para Demucs sin romper el modo CPU.

@@ -1,4 +1,4 @@
-# Pruebas — Par2 RVC 1.0.0-beta.3
+# Pruebas — Par2 RVC 1.1.0-beta.1
 
 **Desarrollado por: andrespar2**
 
@@ -25,6 +25,23 @@ E2E focalizadas (app release con `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote
 - `node tests/e2e/realtime-session-fix.mjs`: sesiones reales de tiempo real en modo Automático (CPU, VAD, pitch automático, grabación WAV) y Manual (respeta bloque/contexto/crossfade/pitch sin cambios automáticos); comprueba cero duplicados, métricas y parada limpia.
 - `node tests/e2e/compat-fix.mjs`: importar modelo y dataset, y conversión real WAV→MP3.
 - `tests/e2e/ui-smoke.mjs` se adaptó al selector Automático/Manual (bloque manual fijado tras pulsar «Manual»); su ejecución completa de 20 pasos queda pendiente en un equipo con GPU/tiempo suficiente.
+
+## Pruebas añadidas en la rama `feat/audio-engines-and-optimization` (1.1.0-beta.1)
+
+```powershell
+# Modelos de audio (Demucs + RNNoise) con verificacion SHA-256
+powershell -ExecutionPolicy Bypass -File scripts\download_audio_models.ps1
+# Unitarias
+cargo test --manifest-path src-tauri\Cargo.toml --lib -- --test-threads=1
+npm test
+engines\runtime\python\python.exe -m unittest discover -s engines\worker\tests -p "test_*.py" -v
+# Integracion real de motores (separa 2/4/6 pistas y reduce ruido con SNR)
+engines\runtime\python\python.exe -s -u tests\integration\audio_tools_real.py --input <wav_con_voz> --out test-output\audio-tools-results.json
+# E2E de la app release/portable con almacen y seguridad temporales
+node tests\e2e\audio-tools-fix.mjs
+```
+
+El E2E de audio requiere `PAR2RVC_EXPECT_STORE` opcional con parte de la ruta temporal para comprobar el aislamiento; usa `audio://progress`/invocaciones reales y verifica las pistas y el audio procesado en disco y en Grabaciones. Resultados en `TEST_REPORT.md` §10 y detalle de motores en [MOTORES_AUDIO.md](MOTORES_AUDIO.md).
 
 ## 1. Entorno de referencia
 
@@ -107,7 +124,7 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'training_w
 ## 7. Paquete portable
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0.0-beta.3 -SkipBuild -CompressionLevel 1
+powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.1.0-beta.1 -SkipBuild -CompressionLevel 1
 ```
 
 - Extraer el ZIP a una carpeta temporal, lanzar `Par2-RVC.exe` con `PAR2RVC_SECURITY_DIR` temporal vacío y CDP 9222.

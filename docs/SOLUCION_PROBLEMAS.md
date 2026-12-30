@@ -1,4 +1,4 @@
-# Solución de problemas — Par2 RVC 1.0.0-beta.3
+# Solución de problemas — Par2 RVC 1.1.0-beta.1
 
 **Desarrollado por: andrespar2**
 
@@ -57,6 +57,13 @@
 - Los contadores de **cortes** son episodios de underrun; **descartes** separa bloques de entrada obsoletos (el worker iba lento) y de salida (no cabían en la cola). **Duplicados rechazados** debe ser 0: cada bloque con secuencia se procesa y entrega una sola vez. El panel «Diagnóstico detallado» muestra RTF, p50/p95, desglose por etapa y configuración usada.
 - Si un dispositivo se desconecta, la sesión se detiene con un error; pulsa *Actualizar dispositivos* y vuelve a iniciar. Detener la sesión termina el worker y libera los hilos (puede mostrar `unfinishedThreads` solo como último recurso).
 
+## Separación de pistas o reducción de ruido no disponible / falla
+
+- Comprueba en la propia página con **Comprobar motor**. Los modelos incluidos en el paquete portable (`engines\audio_models`) deben existir; en desarrollo ejecuta `scripts\download_audio_models.ps1` (verifica SHA-256).
+- **Demucs** usa CPU y un modelo real: 4 s de audio tardan ~30 s en calidad Rápida en un i5-6200U; audios largos requieren más tiempo y memoria. Si la tarea falla por memoria, reduce la duración o cierra otras aplicaciones; el error se muestra con el detalle del motor.
+- **RNNoise** requiere el filtro `arnndn` del FFmpeg del runtime; si falta, reinstala el motor con `scripts\setup_engine.ps1` o usa el paquete portable.
+- Solo se ejecuta una tarea pesada de audio a la vez: si hay entrenamiento, tiempo real o una conversión en curso, espera o deténla. Puedes cancelar una separación o reducción de ruido desde la propia página.
+
 ## No aparece «CABLE Input» o no se detecta micrófono virtual
 
 - Instala VB-CABLE manualmente (requiere administrador) y reinicia si es necesario. Pulsa *Dispositivos* en la página de tiempo real.
@@ -77,4 +84,4 @@
 
 ## Dónde reportar
 
-Incluye versión (`1.0.0-beta.3`), hardware (CPU/GPU/RAM), pasos, mensaje exacto y registros relevantes. **No adjuntes contraseñas, tokens, archivos de seguridad (`admin.dat`, `activation.dat`, `anchor.dat`) ni audios personales.**
+Incluye versión (`1.1.0-beta.1`), hardware (CPU/GPU/RAM), pasos, mensaje exacto y registros relevantes. **No adjuntes contraseñas, tokens, archivos de seguridad (`admin.dat`, `activation.dat`, `anchor.dat`) ni audios personales.**

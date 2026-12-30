@@ -2,9 +2,9 @@
 
 **Última actualización:** 2026-12-28 (UTC).
 
-**Versión publicada (prerelease):** `1.0.0-beta.3` (tag `v1.0.0-beta.3` → `8474fcd`; merge `5ca9a7c` en `main`; release id `501659233`; rama integrada `fix/tts-realtime-audio-optimization`).
+**Versión en preparación (prerelease):** `1.1.0-beta.1` (rama `feat/audio-engines-and-optimization`; tag/release en publicación).
 
-**Versión publicada previa (prerelease):** `1.0.0-beta.2` (tag `v1.0.0-beta.2` → `a00ac84`; release id `501324575`).
+**Versión publicada previa (prerelease):** `1.0.0-beta.3` (tag `v1.0.0-beta.3` → `8474fcd`; release id `501659233`), `1.0.0-beta.2` (`501324575`) y versión estable `1.0.0` (`500337489`), todas conservadas.
 
 **Versión publicada de referencia:** `1.0.0` (etiqueta/release conservados; etiqueta `v1.0.0-beta.1` → `f0219da`).
 
@@ -82,3 +82,19 @@ siguen intactos. Detalle completo en [docs/TTS_TIEMPO_REAL.md](docs/TTS_TIEMPO_R
 | Almacén real | — | **Intacto** | Restaurado desde la copia previa tras un incidente de bootstrap en pruebas; verificado con `integrity_check` y recuentos originales. |
 | Paquete portable beta.3 | Sí | **5/5** | Activación temporal, interfaz embebida, motor dentro del portable, TTS Piper y conversión RVC real (`test-output/portable-results.json`). |
 | Publicación GitHub prerelease beta.3 | Sí | **Verificado** | Release `v1.0.0-beta.3` id `501659233`, prerelease, `draft=false`, publicado 2026-12-29T00:21:49Z; ZIP 1 277 917 762 bytes id `961736180` digest `sha256:dd408606…acac11e` y `SHA256SUMS.txt` id `961768971`, ambos `uploaded`. |
+
+## 7. Versión `1.1.0-beta.1` (rama `feat/audio-engines-and-optimization`, en publicación)
+
+Detalle de motores, licencias y arquitectura en [docs/MOTORES_AUDIO.md](docs/MOTORES_AUDIO.md) y resultados en
+[TEST_REPORT.md](TEST_REPORT.md) §10.
+
+| Área | Implementado | Verificado | Notas |
+|---|---|---|---|
+| Conversión de voz en tiempo real distribuida | Sí | **Sí** | Motor RVC + AstraF0 del runtime privado integrado en la app sin instalar nada; conserva secuencias/control de flujo/auto-manual/pitch y pruebas previas; no se añade un segundo motor. |
+| Separación de pistas (Demucs 4.1.0 MIT) | Sí | **Sí** | HTDemucs (4 fuentes) y HTDemucs 6 fuentes (añade guitarra/piano); 2/4/6 pistas según modelo, calidad Rápida/Estándar/Alta, WAV/FLAC/MP3, progreso real, cancelación, reproducción, carpeta elegida y registro en Grabaciones. Integración real 3 escenarios y E2E UI/backend. |
+| Reducción de ruido (RNNoise BSD-3) | Sí | **Sí** | Filtro `arnndn` del FFmpeg del runtime + `bd.rnnn`; intensidad 0–100 % con retardo compensado; conserva frecuencia/canales/duración; progreso real por `ffmpeg -progress`; comparación original/procesado; E2E UI y SNR +5,96 dB. |
+| Modelos y distribución offline | Sí | **Sí** | Pesos Demucs/RNNoise incluidos en portable; descarga verificada por SHA-256 en desarrollo; sin Python externo ni configuración manual. |
+| Gestión de recursos compartida | Sí | **Sí** | Una tarea pesada a la vez; rechazo claro con entrenamiento/tiempo real/conversión activos; cancelación y cierre ordenado; E2E sin huérfanos. |
+| Optimización de peso/rendimiento | Sí | **Sí** | OpenCV no usado retirado (−107,7 MB), exclusiones de empaquetado (−58,8 MB), páginas lazy (−28 KB bundle inicial), sin workers nuevos en segundo plano. Modelos añaden +139,4 MB. |
+| Portable y publicación `v1.1.0-beta.1` | Sí | **Pendiente de verificación final** | Se completará tras construir el ZIP, probar el portable y publicar el release (id/hash en TEST_REPORT §10.5). |
+| Escucha humana, GPU física, VB-CABLE | — | **NO VERIFICADO** | Sin revisión auditiva subjetiva ni hardware NVIDIA/VB-CABLE en este entorno. |
