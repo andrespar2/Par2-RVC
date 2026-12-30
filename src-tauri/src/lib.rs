@@ -1,4 +1,5 @@
 mod audio;
+mod audio_tools;
 mod commands;
 mod convert;
 mod db;
@@ -56,6 +57,7 @@ fn open_initial_storage() -> Result<(Storage, Arc<Db>), String> {
 /// Detiene los procesos secundarios de la aplicación antes de salir.
 /// Idempotente: se puede llamar varias veces sin efectos adversos.
 pub fn shutdown_background_work(state: &Arc<AppState>) {
+    crate::audio_tools::shutdown(state);
     if state.realtime.is_active() {
         let _ = crate::realtime::stop(state);
     }
@@ -138,6 +140,11 @@ pub fn run() {
             commands::training::get_training_log,
             // Conversion de grabaciones
             commands::conversion::convert_files,
+            // Herramientas de audio: separacion de pistas y reduccion de ruido
+            commands::audio_tools::get_audio_tools_info,
+            commands::audio_tools::separate_audio,
+            commands::audio_tools::denoise_audio,
+            commands::audio_tools::cancel_audio_tool,
             // Tiempo real
             commands::realtime::realtime_start,
             commands::realtime::realtime_stop,

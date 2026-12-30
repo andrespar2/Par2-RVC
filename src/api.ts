@@ -9,10 +9,13 @@ import type {
   AdminAuthResponse,
   AudioDevice,
   AudioInfo,
+  AudioToolsInfo,
   Character,
   ConversionBatch,
   ConversionParams,
   Dataset,
+  DenoiseInput,
+  DenoiseResult,
   Model,
   ModelIntegrity,
   ProcessRecord,
@@ -20,6 +23,8 @@ import type {
   RealtimeInfo,
   RealtimeParams,
   RealtimeStatus,
+  SeparationInput,
+  SeparationResult,
   Settings,
   SystemStatus,
   TrainingJob,
@@ -187,6 +192,12 @@ export const convertFiles = (input: ConvertPayload) => invoke<ConversionBatch>("
 // Tiempo real
 // ---------------------------------------------------------------------------
 export const realtimeStart = (params: RealtimeParams) => invoke<RealtimeInfo>("realtime_start", { params });
+
+// Herramientas de audio offline: separacion de pistas (Demucs) y reduccion de ruido (RNNoise)
+export const getAudioToolsInfo = () => invoke<AudioToolsInfo>("get_audio_tools_info");
+export const separateAudio = (input: SeparationInput) => invoke<SeparationResult>("separate_audio", { input });
+export const denoiseAudio = (input: DenoiseInput) => invoke<DenoiseResult>("denoise_audio", { input });
+export const cancelAudioTool = () => invoke<{ cancelled: boolean; jobId?: string; tool?: string }>("cancel_audio_tool");
 export const realtimeStop = () => invoke<Record<string, unknown>>("realtime_stop");
 export const realtimeStatus = () => invoke<RealtimeStatus>("realtime_status");
 

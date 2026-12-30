@@ -259,6 +259,7 @@ pub fn run_rvc_cli(
 }
 
 pub fn convert_files_blocking(state: &Arc<AppState>, input: ConvertInput) -> AppResult<Value> {
+    crate::audio_tools::ensure_no_audio_job(state)?;
     validate_conversion_params(&input.params)?;
     if input.files.is_empty() {
         return Err(AppError::Message(

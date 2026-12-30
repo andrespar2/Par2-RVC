@@ -10,9 +10,11 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Sparkles,
   Speech,
   Trash2,
   Volume2,
+  Waves,
 } from "lucide-react";
 import * as api from "../api";
 import { useApp } from "../state/AppContext";
@@ -25,6 +27,8 @@ function sourceIcon(source: string) {
   if (source === "microphone") return <Mic size={16} />;
   if (source === "conversion") return <FileAudio size={16} />;
   if (source === "tts") return <Speech size={16} />;
+  if (source === "separation") return <Waves size={16} />;
+  if (source === "denoise") return <Sparkles size={16} />;
   return <Volume2 size={16} />;
 }
 
@@ -32,6 +36,8 @@ function sourceTone(source: string): "accent" | "info" | "success" | "neutral" {
   if (source === "microphone") return "accent";
   if (source === "conversion") return "info";
   if (source === "tts") return "success";
+  if (source === "separation") return "info";
+  if (source === "denoise") return "success";
   return "neutral";
 }
 
@@ -40,7 +46,7 @@ export function RecordingsPage() {
   const [items, setItems] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
-  const [source, setSource] = useState<"all" | "microphone" | "conversion" | "tts">("all");
+  const [source, setSource] = useState<"all" | "microphone" | "conversion" | "tts" | "separation" | "denoise">("all");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<Recording | null>(null);
   const [renameText, setRenameText] = useState("");
@@ -81,6 +87,8 @@ export function RecordingsPage() {
       mic: items.filter((r) => r.source === "microphone").length,
       conv: items.filter((r) => r.source === "conversion").length,
       tts: items.filter((r) => r.source === "tts").length,
+      sep: items.filter((r) => r.source === "separation").length,
+      den: items.filter((r) => r.source === "denoise").length,
       totalSize,
       totalDuration,
     };
@@ -164,6 +172,8 @@ export function RecordingsPage() {
             { value: "all", label: `Todas (${stats.total})` },
             { value: "microphone", label: `Micrófono (${stats.mic})` },
             { value: "conversion", label: `Conversiones (${stats.conv})` },
+            { value: "separation", label: `Separación (${stats.sep})` },
+            { value: "denoise", label: `Ruido (${stats.den})` },
             { value: "tts", label: `TTS (${stats.tts})` },
           ]}
         />

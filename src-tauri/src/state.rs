@@ -1,3 +1,4 @@
+use crate::audio_tools::AudioToolsManager;
 use crate::db::Db;
 use crate::engine::{probe_engine, probe_engine_with, EnginePaths};
 use crate::error::{AppError, AppResult};
@@ -24,6 +25,7 @@ pub struct AppState {
     pub probe_running: AtomicBool,
     pub realtime: RealtimeManager,
     pub training: TrainingManager,
+    pub audio_tools: AudioToolsManager,
     pub security: Arc<SecurityService>,
     pub handle: OnceCell<AppHandle>,
     pub storage_switch: tokio::sync::Mutex<()>,
@@ -40,6 +42,7 @@ impl AppState {
             probe_running: AtomicBool::new(false),
             realtime: RealtimeManager::new(),
             training: TrainingManager::new(),
+            audio_tools: AudioToolsManager::default(),
             security: Arc::new(SecurityService::new_default()),
             handle: OnceCell::new(),
             storage_switch: tokio::sync::Mutex::new(()),

@@ -169,6 +169,10 @@ export function sourceLabel(source: string): string {
       return "Conversión de archivo";
     case "tts":
       return "Texto a voz";
+    case "separation":
+      return "Separación de pistas";
+    case "denoise":
+      return "Reducción de ruido";
     default:
       return source;
   }
@@ -184,6 +188,7 @@ export function categoryLabel(category: string): string {
     realtime: "Tiempo real",
     library: "Biblioteca",
     dataset: "Datasets",
+    audio: "Audio",
     admin: "Administración",
     settings: "Configuración",
     system: "Sistema",

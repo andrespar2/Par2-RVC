@@ -337,6 +337,7 @@ pub fn start_training(
             "Ya hay un entrenamiento en curso ({active}). Espera a que termine o cancelalo antes de iniciar otro."
         )));
     }
+    crate::audio_tools::ensure_no_audio_job(state)?;
     state.check_engine_files()?;
     state.check_rvc_assets()?;
     if input.sample_rate == 48000 {
