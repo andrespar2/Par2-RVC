@@ -524,7 +524,11 @@ Detalle completo en **`docs/MOTORES_AUDIO.md`**; resultados en `TEST_REPORT.md` 
   WAV→MP3 30,5 s; RNNoise 48k estéreo SNR 0,94→6,90 dB en 1,63 s; MP3 intensidad 40 % en 1,72 s;
   intensidad 0 % FLAC correlación 1,0); E2E app release `audio-tools-fix.mjs` OK (separación UI 57 s,
   ruido UI 2 s, frecuencia/canales/duración exactos, 0 errores de consola, almacén real intacto).
-  Portable y publicación: ver §10.5 de TEST_REPORT y este mismo apartado tras verificarlos.
+  Portable verificado en aislamiento: `portable-check.mjs` **5/5** y E2E de audio sobre el portable OK
+  (separación 51 s, ruido 3 s, duración exacta); ZIP 1 348 473 365 bytes, SHA-256
+  `3ada10549cc4ab7a82dd212acb04cac58f6e4f25d52f4d3fd15b711105f388c6`; instalación extraída 2 244 043 414 B
+  (−24 978 636 B frente a beta.3, −1,1 %) y ZIP +70 555 603 B (+5,52 %) por pesos poco comprimibles.
+  Publicación del release: se registra en el commit final de verificación (§10.5 de TEST_REPORT).
 - **Pendientes / NO VERIFICADO:** escucha auditiva humana; GPU CUDA/DirectML física; VB-CABLE;
   audios muy largos (>30 min) no probados; Demucs se ejecuta en CPU.
 - **Continuación:** tras publicar `v1.1.0-beta.1`, no tocar versiones anteriores; para añadir

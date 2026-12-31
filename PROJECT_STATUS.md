@@ -96,5 +96,6 @@ Detalle de motores, licencias y arquitectura en [docs/MOTORES_AUDIO.md](docs/MOT
 | Modelos y distribución offline | Sí | **Sí** | Pesos Demucs/RNNoise incluidos en portable; descarga verificada por SHA-256 en desarrollo; sin Python externo ni configuración manual. |
 | Gestión de recursos compartida | Sí | **Sí** | Una tarea pesada a la vez; rechazo claro con entrenamiento/tiempo real/conversión activos; cancelación y cierre ordenado; E2E sin huérfanos. |
 | Optimización de peso/rendimiento | Sí | **Sí** | OpenCV no usado retirado (−107,7 MB), exclusiones de empaquetado (−58,8 MB), páginas lazy (−28 KB bundle inicial), sin workers nuevos en segundo plano. Modelos añaden +139,4 MB. |
-| Portable y publicación `v1.1.0-beta.1` | Sí | **Pendiente de verificación final** | Se completará tras construir el ZIP, probar el portable y publicar el release (id/hash en TEST_REPORT §10.5). |
+| Paquete portable `1.1.0-beta.1` | Sí | **Verificado (5/5 + audio)** | ZIP 1 348 473 365 bytes SHA-256 `3ada1054…8c6`; `portable-check.mjs` 5/5 y E2E de separación/ruido sobre el portable OK con almacén temporal; instalación extraída −25 MB frente a beta.3. |
+| Publicación GitHub `v1.1.0-beta.1` | Sí | **Pendiente de publicar** | Se documentará id/tag/digest tras publicar (ver TEST_REPORT §10.5). |
 | Escucha humana, GPU física, VB-CABLE | — | **NO VERIFICADO** | Sin revisión auditiva subjetiva ni hardware NVIDIA/VB-CABLE en este entorno. |

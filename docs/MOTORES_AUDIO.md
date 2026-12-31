@@ -110,11 +110,17 @@ powershell -ExecutionPolicy Bypass -File scripts\download_audio_models.ps1
 | Elemento | Antes (beta.3) | Después (1.1.0-beta.1) | Cambio |
 |---|---|---|---|
 | Runtime `engines/runtime` (repo) | 2 542,6 MB | 2 434,9 MB | **−107,7 MB** (retirada de OpenCV no usado) |
-| Exclusiones nuevas en el portable | — | `pip`+`wheel` 10,1 MB; `tests` de terceros 48,7 MB | **−58,8 MB** adicionales al empaquetar |
-| Modelos de audio nuevos (Demucs + RNNoise) | — | 84,1 + 55,0 + 0,3 MB | **+139,4 MB** |
-| Ejecutable release `par2-rvc.exe` | 15 469 568 B | 15 810 560 B | +0,34 MB (código de herramientas) |
+| Exclusiones nuevas en el portable | `pip`: 450 entradas; `tests`: 3 258 entradas; `cv2`: 80 entradas | 0 entradas de `pip`/`cv2`/`tests` en el ZIP | **−58,8 MB** adicionales al empaquetar (`pip`/`wheel` 10,1 MB + tests 48,7 MB) |
+| Modelos de audio nuevos (Demucs + RNNoise) | — | 84 141 911 + 54 996 327 + 299 693 B | **+139 437 931 B** (133,0 MiB) |
+| Ejecutable release `par2-rvc.exe` | 15 469 568 B | 15 810 560 B | +340 992 B (+0,34 MB) |
 | JS inicial del frontend | 519,76 KB | 491,81 KB + páginas bajo demanda (15,1/15,3 KB) | **−28 KB** inicial; sin aviso de >500 KB |
-| ZIP portable final | 1 277 917 762 B | ver `TEST_REPORT.md` §10.5 | ≈ similar pese a añadir 139 MB de modelos |
+| Instalación extraída (contenido real del ZIP) | 2 269 022 050 B (2 164,0 MiB), 19 638 archivos | 2 244 043 414 B (2 140,1 MiB), 15 929 archivos | **−24 978 636 B (−25,0 MB, −1,1 %)** y −3 709 archivos |
+| ZIP portable (distribución) | 1 277 917 762 B (1 218,7 MiB) | 1 348 473 365 B (1 286,0 MiB) | **+70 555 603 B (+5,52 %)** |
+
+Lectura honesta: la **instalación extraída baja ~25 MB** pese a incorporar 139,4 MB de modelos, gracias a retirar
+OpenCV/pip/tests. El **ZIP descargable sube 70,6 MB** porque los pesos `.th` de Demucs son poco comprimibles
+(139,4 MB → ~129 MB comprimidos), mientras que los archivos retirados sí comprimían bien. No se afirma reducción del
+ZIP; se documenta el intercambio real por incluir los motores sin descargas en tiempo de ejecución.
 
 - **Carga bajo demanda:** las páginas nuevas se importan con `React.lazy`; los motores Python solo se inician al
   usarlos. No hay procesos en segundo plano nuevos ni trabajo al arrancar la app.

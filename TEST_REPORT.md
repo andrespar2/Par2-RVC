@@ -352,19 +352,35 @@ RVC + AstraF0 existente para tiempo real.
   - Separación `htdemucs` 4 s estéreo 2 pistas Rápida: 27,9 s pared, 43,6 s CPU, pico working set 1 014 MB
     (privado 1 345 MB).
   - RNNoise 10 s estéreo: 1,13 s pared, 0,36 s CPU, pico working set 33 MB (privado 120 MB).
-- **Tamaño:** runtime del repo 2 542,6 → 2 434,9 MB (−107,7 MB por retirar `opencv-python-headless` no usado);
-  exclusiones nuevas del portable: `pip`/`wheel` 10,1 MB + `tests` de terceros 48,7 MB (−58,8 MB); modelos nuevos
-  Demucs+RNNoise +139,4 MB; ejecutable 15 469 568 → 15 810 560 B; bundle JS inicial 519,76 → 491,81 KB (−28 KB) y
-  páginas nuevas bajo demanda. ZIP portable y release: ver §10.5.
+- **Tamaño (medición real de ZIPs/etapas):** runtime del repo 2 542,6 → 2 434,9 MB (−107,7 MB por retirar
+  `opencv-python-headless` no usado); exclusiones nuevas del portable: `pip`/`wheel` 10,1 MB + `tests` de terceros
+  48,7 MB (−58,8 MB; el ZIP final tiene 0 entradas de `pip`/`cv2`/`tests`); modelos nuevos Demucs+RNNoise
+  +139 437 931 B; ejecutable 15 469 568 → 15 810 560 B; bundle JS inicial 519,76 → 491,81 KB (−28 KB) y páginas
+  nuevas bajo demanda. **Instalación extraída (contenido del ZIP):** 2 269 022 050 B / 19 638 archivos (beta.3) →
+  2 244 043 414 B / 15 929 archivos (1.1.0-beta.1): **−24 978 636 B (−25,0 MB, −1,1 %) y −3 709 archivos**.
+  **ZIP descargable:** 1 277 917 762 B → **1 348 473 365 B (+70 555 603 B, +5,52 %)** porque los pesos `.th` de
+  Demucs (139,4 MB) comprimen poco (~129 MB); los archivos retirados sí comprimían. No se afirma reducción del ZIP.
 - **Funcionamiento independiente:** los pesos y el código de ambos motores se copian al paquete portable
   (`engines/audio_models`, `engines/worker/audio_tools_worker.py`, runtime con `demucs`) y se usan sin conexión.
   No hay descargas en tiempo de ejecución para estas funciones.
 
 ### 10.5 Portable y publicación
 
-- **Portable:** pendiente de ejecución en esta ronda de documentación (se completará tras generar el paquete y el
-  release; resultados reales se añadirán en el commit de verificación final).
-- **Release:** pendiente de publicación; se documentará id, tag, tamaño, SHA-256 y digest API.
+- **ZIP portable generado:** `release/Par2-RVC-Portable-1.1.0-beta.1.zip`, **1 348 473 365 bytes** (1 286,0 MiB),
+  SHA-256 `3ada10549cc4ab7a82dd212acb04cac58f6e4f25d52f4d3fd15b711105f388c6`; `SHA256SUMS.txt` coincide;
+  `zipfile.testzip()` OK. Contiene `Par2-RVC.exe`, `LEEME.txt` versión 1.1.0-beta.1, `engines/audio_models`
+  (2 pesos Demucs + `bd.rnnn` + `LICENSES` + manifiesto + README), `engines/worker/audio_tools_worker.py` y
+  `docs/MOTORES_AUDIO.md`; sin `.part`, sin `pip`/`cv2`/`tests`.
+- **Prueba del portable en entorno aislado** (carpeta portable + almacén/seguridad temporales verificados):
+  - `tests/e2e/portable-check.mjs`: **5/5 OK** — activación temporal (0,9 s), interfaz embebida (4,6 s), motor
+    dentro del portable (31,1 s), TTS Piper (12,8 s) y conversión RVC real (214,7 s). Evidencia:
+    `test-output/portable-results.json`.
+  - `tests/e2e/audio-tools-fix.mjs` sobre el portable: **OK** (`test-output/audio-tools-portable-results.json`):
+    información de motores/modelos, separación UI `htdemucs` 2 pistas en **51 s** con 2 pistas registradas,
+    reducción de ruido UI en **3 s** conservando 22 050 Hz, 1 canal y diferencia de duración 0,000 s; 0 errores de
+    consola; `busy=false` al terminar; almacén real intacto (recuentos originales verificados).
+- **Release:** pendiente de publicación en el momento de generar el ZIP; se completará con id, tag, fecha,
+  tamaño y digest API en el commit de verificación final.
 
 ### 10.6 Limitaciones / NO VERIFICADO
 
