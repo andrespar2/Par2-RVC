@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod audio_tools;
 pub mod conversion;
 pub mod library;
 pub mod realtime;

@@ -26,7 +26,6 @@ numpy>=1.26.4,<2
 
 onnxruntime-directml>=1.24.4,<2; platform_system == "Windows"
 coloredlogs>=15.0,<16
-opencv-python-headless>=4.10.0,<5
 PyYAML>=6.0
 scikit-learn>=1.6.0,<2
 scipy>=1.13.1,<2
@@ -37,3 +36,9 @@ transformers>=4.49.0,<4.50
 
 # TTS neuronal local (Piper 1.9+, CLI `piper` y modulo `piper`). Usa onnxruntime CPU.
 piper-tts==1.9.2
+
+# Separacion de pistas (Demucs 4.1.0, MIT). Comparte PyTorch CPU del runtime.
+demucs==4.1.0
+sphn==0.2.2
+julius==0.2.8
+lameenc==1.9.0

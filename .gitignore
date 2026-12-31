@@ -23,6 +23,10 @@ engines/rvc/assets/*.pth
 engines/rvc/logs/
 engines/rvc/mute.zip
 engines/rvc/runtime/
+# Pesos de motores de audio abiertos (se descargan con scripts/download_audio_models.ps1)
+engines/audio_models/demucs/*.th
+engines/audio_models/demucs/*.part
+engines/audio_models/rnnoise/*.rnnn
 
 # Python
 __pycache__/

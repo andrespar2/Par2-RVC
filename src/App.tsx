@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef } from "react";
 import {
   AlertTriangle,
   Cpu,
@@ -14,7 +14,9 @@ import {
   RefreshCw,
   Settings,
   Speech,
+  Sparkles,
   Volume2,
+  Waves,
   X,
   XCircle,
   CheckCircle2,
@@ -33,6 +35,9 @@ import { LibraryPage } from "./pages/LibraryPage";
 import { RealtimePage } from "./pages/RealtimePage";
 import { ConvertPage } from "./pages/ConvertPage";
 import { TtsPage } from "./pages/TtsPage";
+// Las herramientas de audio se cargan bajo demanda para no aumentar el arranque ni el bundle inicial.
+const SeparationPage = lazy(() => import("./pages/SeparationPage").then((m) => ({ default: m.SeparationPage })));
+const DenoisePage = lazy(() => import("./pages/DenoisePage").then((m) => ({ default: m.DenoisePage })));
 import { RecordingsPage } from "./pages/RecordingsPage";
 import { HistoryPage } from "./pages/HistoryPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -43,6 +48,8 @@ const PAGE_TITLES: Record<PageId, string> = {
   library: "Biblioteca de voces",
   realtime: "Conversión en tiempo real",
   convert: "Conversión de grabaciones",
+  separation: "Separación de pistas",
+  denoise: "Reducción de ruido",
   tts: "Texto a voz",
   recordings: "Grabaciones",
   history: "Historial de actividades",
@@ -59,6 +66,13 @@ const NAV_GROUPS: Array<{ label: string; items: Array<{ id: PageId; label: strin
       { id: "realtime", label: "Tiempo real", icon: <Radio size={17} /> },
       { id: "convert", label: "Conversión", icon: <FileAudio size={17} /> },
       { id: "tts", label: "Texto a voz", icon: <Speech size={17} /> },
+    ],
+  },
+  {
+    label: "Audio",
+    items: [
+      { id: "separation", label: "Separación de pistas", icon: <Waves size={17} /> },
+      { id: "denoise", label: "Reducción de ruido", icon: <Sparkles size={17} /> },
     ],
   },
   {
@@ -207,6 +221,12 @@ function Shell() {
           {page === "library" && <LibraryPage />}
           {page === "realtime" && <RealtimePage />}
           {page === "convert" && <ConvertPage />}
+          {(page === "separation" || page === "denoise") && (
+            <Suspense fallback={<div className="card card-pad"><Loader2 size={18} className="spin" /> Cargando herramientas de audio…</div>}>
+              {page === "separation" && <SeparationPage />}
+              {page === "denoise" && <DenoisePage />}
+            </Suspense>
+          )}
           {page === "tts" && <TtsPage />}
           {page === "recordings" && <RecordingsPage />}
           {page === "history" && <HistoryPage />}

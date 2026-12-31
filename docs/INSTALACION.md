@@ -1,10 +1,10 @@
-# Instalación y compilación — Par2 RVC 1.0.0-beta.3
+# Instalación y compilación — Par2 RVC 1.1.0-beta.1
 
 **Desarrollado por: andrespar2**
 
 Par2 RVC se distribuye de dos formas:
 
-1. **Paquete portable (`Par2-RVC-Portable-1.0.0-beta.3.zip`)**: contiene el ejecutable, el motor RVC con su runtime Python, los pesos, ffmpeg/ffprobe y las voces TTS. No requiere instalar Rust, Node.js ni Python en el equipo destino. La versión anterior `1.0.0` sigue disponible como referencia.
+1. **Paquete portable (`Par2-RVC-Portable-1.1.0-beta.1.zip`)**: contiene el ejecutable, el motor RVC con su runtime Python, los pesos, ffmpeg/ffprobe y las voces TTS. No requiere instalar Rust, Node.js ni Python en el equipo destino. La versión anterior `1.0.0` sigue disponible como referencia.
 2. **Código fuente**: para desarrollar, auditar o compilar.
 
 ## 1. Requisitos en Windows 10/11 x64
@@ -91,8 +91,8 @@ cargo build --release --features custom-protocol --manifest-path src-tauri\Cargo
 Para generar el ZIP portable:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0.0-beta.3
-# Resultado: release\Par2-RVC-Portable-1.0.0-beta.3.zip + SHA256SUMS.txt
+powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.1.0-beta.1
+# Resultado: release\Par2-RVC-Portable-1.1.0-beta.1.zip + SHA256SUMS.txt
 ```
 
 `build_portable.ps1` copia el ejecutable, el motor (sin experimentos de entrenamiento ni cachés), los pesos imprescindibles, el runtime Python con sus paquetes, ffmpeg/ffprobe, voces Piper, documentación y avisos de terceros; después comprime con `zipfile` (deflate) y calcula SHA-256.
@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 -Version 1.0
 Publicación (desde el entorno de desarrollo, nunca desde la app):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.0.0-beta.3 `
+powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.1.0-beta.1 `
   -NotesFile release\RELEASE_NOTES.md -Prerelease
 ```
 

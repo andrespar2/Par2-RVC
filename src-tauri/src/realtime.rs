@@ -601,6 +601,7 @@ pub fn start(state: &Arc<AppState>, params: RealtimeParams) -> AppResult<Value> 
             "Hay un entrenamiento en curso. Detenlo o esperalo antes de usar la conversion en tiempo real para no saturar CPU/RAM.".into(),
         ));
     }
+    crate::audio_tools::ensure_no_audio_job(state)?;
     // Validaciones de parametros
     if params.model_id.trim().is_empty() {
         return Err(AppError::Message(

@@ -16,6 +16,27 @@ política automática de `engines/worker/realtime_config.py` está adaptada de *
   y no se copian modelos ni pesos de Applio. El motor F0 de Par2 RVC sigue siendo AstraF0;
   RMVPE/FCPE de Applio no se incluyen en el runtime.
 
+## Demucs (separación de pistas)
+
+- Repositorio: <https://github.com/facebookresearch/demucs>
+- Paquete Python `demucs==4.1.0` y pesos `htdemucs` / `htdemucs_6s` descargados de
+  `https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/`.
+- Licencia: MIT (Copyright (c) Meta Platforms, Inc. and affiliates). Texto completo en
+  `engines/audio_models/LICENSES/demucs-MIT.txt`.
+- Uso en Par2 RVC: `engines/worker/audio_tools_worker.py` usa la API pública `demucs.api.Separator`
+  para separar pistas localmente en CPU. No se modifica el modelo ni se simula la inferencia.
+
+## RNNoise (reducción de ruido)
+
+- Repositorio: <https://github.com/xiph/rnnoise>
+- Modelo `bd.rnnn` de <https://github.com/GregorR/rnnoise-models> (los modelos de ese repositorio
+  no están sujetos a copyright según su README; herramientas y README con su aviso original).
+- Licencia RNNoise: BSD-3-Clause (Copyright (c) 2017, Mozilla; Copyright (c) 2007-2017, Jean-Marc Valin).
+  Textos en `engines/audio_models/LICENSES/rnnoise-BSD-3-Clause.txt` y `rnnoise-models-README.txt`.
+- Uso en Par2 RVC: el worker invoca el filtro `arnndn` del ffmpeg incluido en el runtime con el
+  modelo `bd.rnnn`. El binario ffmpeg mantiene sus propias licencias (GPL/LGPL) ya incluidas en el
+  runtime.
+
 Licencia de Applio:
 
 ```

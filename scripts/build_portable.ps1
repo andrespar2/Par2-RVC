@@ -1,7 +1,7 @@
 # Construye el paquete portable de Par2 RVC para Windows x64.
-# Uso: powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 [-Version 1.0.0-beta.3] [-SkipBuild] [-SkipZip] [-CompressionLevel 1]
+# Uso: powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 [-Version 1.1.0-beta.1] [-SkipBuild] [-SkipZip] [-CompressionLevel 1]
 param(
-    [string]$Version = "1.0.0-beta.3",
+    [string]$Version = "1.1.0-beta.1",
     [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path,
     [switch]$SkipBuild,
     [switch]$SkipZip,
@@ -72,6 +72,19 @@ foreach ($sub in @("0_gt_wavs", "1_16k_wavs", "2a_f0", "2b-f0nsf", "3_feature256
     }
 }
 
+# Modelos de motores de audio abiertos (Demucs y RNNoise): obligatorios para separacion y ruido.
+$audioModelsSrc = Join-Path $Root "engines\audio_models"
+$audioModelsDst = Join-Path $stage "engines\audio_models"
+foreach ($rel in @("demucs\955717e8-8726e21a.th", "demucs\5c90dfd2-34c22ccb.th", "demucs\htdemucs.yaml", "demucs\htdemucs_6s.yaml", "rnnoise\bd.rnnn", "manifest.json")) {
+    $srcModel = Join-Path $audioModelsSrc $rel
+    if (-not (Test-Path $srcModel)) {
+        throw "Falta el modelo de audio engines\audio_models\$rel. Ejecuta scripts\download_audio_models.ps1 antes de empaquetar."
+    }
+}
+New-Item -ItemType Directory -Force -Path $audioModelsDst | Out-Null
+robocopy $audioModelsSrc $audioModelsDst /E /XD "__pycache__" /XF "*.part" /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "robocopy fallo copiando engines/audio_models" }
+
 # Workers propios y requisitos
 $workerDst = Join-Path $stage "engines\worker"
 New-Item -ItemType Directory -Force -Path $workerDst | Out-Null
@@ -96,6 +109,13 @@ foreach ($unneeded in @("include", "share")) {
 }
 Get-ChildItem (Join-Path $torchDst "lib") -Filter "*.lib" -File -ErrorAction SilentlyContinue | Remove-Item -Force
 Get-ChildItem $pyDst -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+# Auditoria de peso: pip/wheel y baterias de tests de terceros no se usan en tiempo de ejecucion.
+$sitePkgs = Join-Path $pyDst "Lib\site-packages"
+foreach ($pkg in @("pip", "wheel")) {
+    $p = Join-Path $sitePkgs $pkg
+    if (Test-Path $p) { Remove-Item $p -Recurse -Force }
+}
+Get-ChildItem $sitePkgs -Recurse -Directory -Filter "tests" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force -Path (Join-Path $rtDst "bin"), (Join-Path $rtDst "piper\voices") | Out-Null
 foreach ($b in @("ffmpeg.exe", "ffprobe.exe")) {
     $srcB = Join-Path $rtSrc "bin\$b"

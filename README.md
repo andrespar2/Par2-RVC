@@ -6,9 +6,9 @@
 
 - **Interfaz:** React 19 + TypeScript + Vite, tema oscuro de estudio de audio, completamente en español.
 - **Núcleo:** Rust (Tauri 2), SQLite WAL, CPAL, Rubato, `sysinfo`, Argon2id + DPAPI de Windows, ffmpeg.
-- **Motor de IA:** RVC WebUI real (commit `918fd76`, MIT) + AstraF0 + HuBERT + FAISS en un runtime Python 3.12 aislado; TTS con Windows SAPI y Piper 1.9 (ONNX local). Nada de entrenamientos ni conversiones simuladas.
-- **Estado:** versión **1.0.0-beta.3** (correcciones y nuevas funciones sobre la versión publicada **1.0.0**, que se conserva como referencia).
-- **Distribución:** paquete portable `Par2-RVC-Portable-1.0.0-beta.3.zip` en [GitHub Releases](https://github.com/andrespar2/Par2-RVC/releases). No requiere instalar Rust, Node.js ni Python.
+- **Motor de IA:** RVC WebUI real (commit `918fd76`, MIT) + AstraF0 + HuBERT + FAISS en un runtime Python 3.12 aislado; TTS con Windows SAPI y Piper 1.9 (ONNX local); separación de pistas con **Demucs 4.1.0** (MIT) y reducción de ruido con **RNNoise** (BSD-3) sobre FFmpeg. Los modelos de Demucs y RNNoise se distribuyen dentro del paquete portable (funciona sin conexión). Nada de entrenamientos, separaciones ni conversiones simuladas.
+- **Estado:** versión **1.1.0-beta.1** (correcciones y nuevas funciones sobre la versión publicada **1.0.0**, que se conserva como referencia).
+- **Distribución:** paquete portable `Par2-RVC-Portable-1.1.0-beta.1.zip` en [GitHub Releases](https://github.com/andrespar2/Par2-RVC/releases). No requiere instalar Rust, Node.js ni Python.
 
 ![Inicio de Par2 RVC](docs/capturas/01-inicio.png)
 
@@ -22,6 +22,8 @@
 | **Tiempo real** | Captura CPAL sin bloqueos, remuestreo Rubato, worker RVC streaming por TCP local con **secuencias lógicas** (sin duplicados), control de flujo de un bloque en vuelo con descarte controlado de audio obsoleto, **modo Automático/Manual** (calibración y adaptación con histéresis; Manual respeta los controles), VAD por energía, crossfade SOLA + vocoder de fase, reasignación en caliente, **pitch automático opcional** (F0 AstraF0, recomendación estable bloqueada) y pitch manual, protección de consonantes, índice, volumen, monitor de niveles, **latencia medida real**, diagnóstico agregado (RTF, percentiles, desglose, colas, descartes, duplicados), aviso honesto de hardware insuficiente, grabación a WAV y salida a dispositivo virtual (VB-CABLE, VoiceMeeter…). |
 | **Conversión** | Arrastrar y soltar o seleccionar archivos/carpetas, modelo y parámetros, WAV/MP3/FLAC, progreso por archivo, comparación original/convertido con ondas, exportación y apertura de carpeta. El original nunca se modifica. |
 | **Texto a voz** | Editor con autoguardado, motores SAPI y Piper con **catálogo real, estados y motivo** por motor, refresco de voces SAPI, validación de motor/voz en backend, reconciliación con aviso visible si una selección deja de estar disponible (nunca cambio silencioso), recuperación de borradores con id huérfano, voces por idioma, velocidad, formato de salida, conversión RVC opcional, reproducción de voz base y convertida, exportación e historial. |
+| **Separación de pistas** | **Demucs 4.1.0 (MIT)** integrado con sus pesos en la aplicación: modelos HTDemucs (4 pistas) y HTDemucs 6 fuentes (voz, batería, bajo, otros, guitarra y piano). Modos de 2 pistas (voz + instrumental), 4 y 6 pistas, calidad Rápida/Estándar/Alta, salida WAV/FLAC/MP3, progreso real por bloques, comparación/reproducción de cada pista, carpeta de salida seleccionable y registro en Grabaciones. | 
+| **Reducción de ruido** | **RNNoise (BSD-3)** mediante el filtro `arnndn` del FFmpeg incluido y el modelo `bd.rnnn` de rnnoise-models: conserva frecuencia y canales (mono/estéreo) y duración exacta, intensidad ajustable 0–100 % con mezcla seco/húmedo compensada en retardo (10 ms), progreso real por tiempo procesado, comparación original/procesado, formatos WAV/FLAC/MP3 y salida a carpeta elegida o Grabaciones. |
 | **Grabaciones** | Audios de micrófono, conversiones y TTS con filtros, búsqueda, reproductor con onda, renombrado, exportación, borrado confirmado y marca **IA**. |
 | **Historial** | Registro cronológico filtrable por categoría y nivel; limpieza con confirmación. |
 | **Configuración** | Migración de la carpeta de almacenamiento, modo de motor (auto/CPU/GPU), diagnóstico del motor (sonda con tiempos máximos; DirectML solo bajo demanda), valores predeterminados de entrenamiento y TTS, backups, créditos y avisos de uso responsable. |
@@ -48,8 +50,8 @@ Las capturas se generan ejecutando la aplicación real y automatizando la interf
 
 ## Inicio rápido (usuario final)
 
-1. Descarga `Par2-RVC-Portable-1.0.0-beta.3.zip` y `SHA256SUMS.txt` desde [Releases](https://github.com/andrespar2/Par2-RVC/releases). La versión anterior **1.0.0** sigue disponible como referencia.
-2. Verifica el SHA-256 (PowerShell): `Get-FileHash .\Par2-RVC-Portable-1.0.0-beta.3.zip -Algorithm SHA256`.
+1. Descarga `Par2-RVC-Portable-1.1.0-beta.1.zip` y `SHA256SUMS.txt` desde [Releases](https://github.com/andrespar2/Par2-RVC/releases). La versión anterior **1.0.0** sigue disponible como referencia.
+2. Verifica el SHA-256 (PowerShell): `Get-FileHash .\Par2-RVC-Portable-1.1.0-beta.1.zip -Algorithm SHA256`.
 3. Descomprime **todo** el ZIP en una carpeta local (por ejemplo `C:\Par2RVC`). No ejecutes desde dentro del ZIP.
 4. Ejecuta `Par2-RVC.exe`. La carpeta `engines\` debe permanecer junto al ejecutable.
 5. **Primer uso del administrador:** en un equipo nuevo el producto aparece sin activar. Abre el panel de administración con `Ctrl+Alt+Shift+A` (o triple clic en la versión/Acerca de), inicializa el administrador local con las credenciales del propietario y activa el periodo de días deseado. Las credenciales iniciales **no** se incluyen en el código, la documentación ni los artefactos: se introducen localmente en el formulario y se guardan solo como hash Argon2id protegido con DPAPI. La contraseña puede cambiarse desde el panel. El administrador debe inicializar el equipo antes de distribuirlo.
@@ -66,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup_engine.ps1   # motor Pyth
 npm run tauri dev                                                   # desarrollo
 npm run build                                                       # frontend -> dist/
 cargo build --release --features custom-protocol --manifest-path src-tauri\Cargo.toml  # ejecutable release con dist/ embebido
-powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 # ZIP portable + SHA256SUMS (usar -Version 1.0.0-beta.3)
+powershell -ExecutionPolicy Bypass -File scripts\build_portable.ps1 # ZIP portable + SHA256SUMS (usar -Version 1.1.0-beta.1)
 ```
 
 Pruebas:
@@ -89,6 +91,7 @@ La herramienta de publicación `tools\uploader` es un crate Rust separado del bi
 - [Micrófono virtual (VB-CABLE y otros)](docs/MICROFONO_VIRTUAL.md)
 - [Solución de problemas](docs/SOLUCION_PROBLEMAS.md)
 - [Pruebas](docs/PRUEBAS.md)
+- [Motores de audio open source (Demucs/RNNoise)](docs/MOTORES_AUDIO.md)
 - [Auditoría inicial](AUDITORIA_INICIAL.md)
 - [Estado del proyecto](PROJECT_STATUS.md)
 - [Registro de cambios](CHANGELOG.md)

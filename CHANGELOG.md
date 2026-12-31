@@ -2,6 +2,48 @@
 
 Todas las fechas en UTC. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versionado semántico.
 
+## [1.1.0-beta.1] – 2026-12-30
+
+Versión con nuevos motores open source de audio integrados en la aplicación y optimización de peso/rendimiento.
+Se conservan intactas `1.0.0`, `1.0.0-beta.1`, `1.0.0-beta.2` y `1.0.0-beta.3`.
+
+### Añadido
+
+- **Separación de pistas con Demucs 4.1.0 (MIT):** nueva sección con modelos **HTDemucs** (4 fuentes) y
+  **HTDemucs 6 fuentes** (añade guitarra y piano), modos 2/4/6 pistas según modelo, calidad Rápida/Estándar/Alta,
+  formatos WAV/FLAC/MP3, carpeta de salida seleccionable, reproductor por pista, apertura de carpeta, cancelación,
+  progreso real por bloques terminados de Demucs y registro de cada pista en Grabaciones con marca IA.
+- **Reducción de ruido con RNNoise (BSD-3) sobre el filtro `arnndn` del FFmpeg incluido:** modelo `bd.rnnn` de
+  rnnoise-models; intensidad 0–100 % con mezcla seco/húmedo compensada en retardo (10 ms); conserva frecuencia,
+  canales (mono/estéreo) y duración exacta; progreso real por tiempo procesado; comparación original/procesado;
+  formatos WAV/FLAC/MP3; cancelación y registro en Grabaciones.
+- **Modelos integrados en la distribución:** pesos de Demucs (139 MB) y RNNoise incluidos en el paquete portable
+  (`engines/audio_models`), con descarga y verificación SHA-256 reproducible mediante
+  `scripts/download_audio_models.ps1` y `scripts/setup_engine.ps1`. Avisos de licencias en
+  `engines/audio_models/LICENSES` y `engines/worker/THIRD_PARTY_NOTICES.md`.
+- **Gestión de recursos compartida:** una única tarea pesada de audio a la vez; separación/ruido se rechazan con
+  mensaje claro si hay entrenamiento, tiempo real o conversión activos, y viceversa; cancelación y cierre ordenado
+  sin procesos huérfanos.
+- **Pruebas nuevas:** unitarias Rust de validación/manifiesto/integridad, frontend de estados de UI, Python de
+  filtros/mezcla/pistas, integración real de los 6 escenarios de audio (formatos, mono/estéreo, 2/4/6 pistas,
+  intensidad 0/40/100 y SNR) y E2E de la app release.
+
+### Cambiado / Optimizado
+
+- **Runtime más ligero:** retirado `opencv-python-headless` (no utilizado, −108 MB en el runtime); el paquete
+  portable excluye además `pip`/`wheel`, baterías de tests de terceros y cachés (~144 MB menos antes de añadir
+  modelos); tamaño final del ZIP similar al de beta.3 pese a incluir Demucs + RNNoise.
+- **Interfaz:** nuevas páginas cargadas bajo demanda con `React.lazy` (bundle inicial −28 KB; sin aviso de tamaño);
+  nuevas entradas en la navegación «Audio», filtros de origen en Grabaciones y etiquetas de categoría «Audio».
+- **Dependencias Python:** añadidas `demucs==4.1.0`, `sphn==0.2.2`, `julius==0.2.8`, `lameenc==1.9.0` (MIT,
+  comparten PyTorch CPU); sin dependencias nuevas de Node/Rust.
+
+### Limitaciones (NO VERIFICADO)
+
+- GPU CUDA/DirectML física y VB-CABLE: **NO VERIFICADO**; Demucs se ejecuta en CPU.
+- Escucha auditiva humana de los resultados: pendiente de revisión del usuario (se aportan métricas objetivas).
+- La separación en CPU lenta es costosa (~30 s por audio corto de 4 s en calidad Rápida en i5-6200U).
+
 ## [1.0.0-beta.3] – 2026-12-28
 
 Versión de corrección y optimización sobre `1.0.0-beta.2` (que se conserva junto con `1.0.0` y

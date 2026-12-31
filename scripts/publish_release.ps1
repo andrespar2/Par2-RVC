@@ -1,5 +1,5 @@
 # Publica una version de Par2 RVC en GitHub Releases con el paquete portable y su SHA-256.
-# Uso: powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.0.0-beta.3 [-NotesFile release\RELEASE_NOTES.md] [-Prerelease]
+# Uso: powershell -ExecutionPolicy Bypass -File scripts\publish_release.ps1 -Version 1.1.0-beta.1 [-NotesFile release\RELEASE_NOTES.md] [-Prerelease]
 # Token: variable de entorno PAR2RVC_RELEASE_TOKEN (o PAR2RVC_SYNC_TOKEN) o credenciales de Git
 # para github.com. Nunca se imprime ni se guarda en el repositorio.
 # Los recursos se suben con la herramienta Rust tools\uploader (fuera del binario de la app).

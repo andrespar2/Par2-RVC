@@ -5,10 +5,160 @@ export type PageId =
   | "library"
   | "realtime"
   | "convert"
+  | "separation"
+  | "denoise"
   | "tts"
   | "recordings"
   | "history"
   | "settings";
+
+export interface AudioToolMode {
+  id: string;
+  label: string;
+  description: string;
+  stems: string[];
+}
+
+export interface AudioToolModel {
+  id: string;
+  name: string;
+  description: string;
+  sources: string[];
+  available: boolean;
+  reason: string;
+  modes: AudioToolMode[];
+  sizeBytes: number;
+  license: string;
+}
+
+export interface AudioToolQuality {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface AudioToolMethod {
+  id: string;
+  label: string;
+  description: string;
+}
+
+export interface AudioToolsInfo {
+  separation: {
+    available: boolean;
+    engine: string;
+    version: string;
+    license: string;
+    device: string;
+    reason: string;
+    models: AudioToolModel[];
+    qualities: AudioToolQuality[];
+    formats: string[];
+    defaultOutputDir: string;
+    atomicFiles?: Record<string, string>;
+  };
+  denoise: {
+    available: boolean;
+    engine: string;
+    version: string;
+    license: string;
+    method: string;
+    methods: AudioToolMethod[];
+    reason: string;
+    maxIntensity: number;
+    defaultIntensity: number;
+    formats: string[];
+    defaultOutputDir: string;
+  };
+  busy: boolean;
+  activeJob: null | {
+    jobId: string;
+    tool: string;
+    input: string;
+    startedAt: string;
+    elapsedSeconds: number;
+    pid?: number | null;
+  };
+  sharedResourcePolicy: string;
+}
+
+export interface AudioProgressEvent {
+  type: "progress";
+  jobId: string;
+  tool: "separate" | "denoise";
+  stage: string;
+  percent: number;
+  message: string;
+  processed_seconds?: number;
+  total_seconds?: number;
+  block?: number;
+  total_blocks?: number;
+}
+
+export interface SeparationInput {
+  input: string;
+  outputDir?: string | null;
+  model: string;
+  mode: string;
+  quality?: string;
+  format?: string;
+}
+
+export interface SeparationFile {
+  stem: string;
+  label: string;
+  path: string;
+  size: number;
+  duration: number;
+  recordingId?: string | null;
+}
+
+export interface SeparationResult {
+  type: "result";
+  jobId?: string;
+  tool: "separate";
+  engine: string;
+  engineVersion: string;
+  model: string;
+  mode: string;
+  quality: string;
+  format: string;
+  input: string;
+  outputDir: string;
+  sampleRate: number;
+  duration: number;
+  elapsedSeconds: number;
+  files: SeparationFile[];
+}
+
+export interface DenoiseInput {
+  input: string;
+  outputDir?: string | null;
+  intensity?: number;
+  method?: string;
+  format?: string;
+}
+
+export interface DenoiseResult {
+  type: "result";
+  jobId?: string;
+  tool: "denoise";
+  engine: string;
+  engineVersion: string;
+  method: string;
+  model: string;
+  input: string;
+  outputPath: string;
+  outputDir: string;
+  format: string;
+  intensity: number;
+  duration: number;
+  sampleRate: number;
+  channels: number;
+  elapsedSeconds: number;
+  size: number;
+  recordingId?: string | null;
+}
 
 export interface RealtimeSettings {
   inputDevice: string;
