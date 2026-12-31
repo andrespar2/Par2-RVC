@@ -50,7 +50,7 @@ Las capturas se generan ejecutando la aplicación real y automatizando la interf
 
 ## Inicio rápido (usuario final)
 
-1. Descarga `Par2-RVC-Portable-1.1.0-beta.1.zip` y `SHA256SUMS.txt` desde [Releases](https://github.com/andrespar2/Par2-RVC/releases). La versión anterior **1.0.0** sigue disponible como referencia.
+1. Descarga desde [Releases](https://github.com/andrespar2/Par2-RVC/releases). En `v1.1.0-beta.1` el portable se publica en 5 partes `Par2-RVC-Portable-1.1.0-beta.1.zip.001`…`.005` junto con `Unir_Y_Extraer_Par2RVC.ps1` y `SHA256SUMS.txt`: colócalos en la misma carpeta y ejecuta `powershell -ExecutionPolicy Bypass -File .\Unir_Y_Extraer_Par2RVC.ps1 -Extraer` para reconstruir y verificar el ZIP completo. La versión anterior **1.0.0** sigue disponible como referencia.
 2. Verifica el SHA-256 (PowerShell): `Get-FileHash .\Par2-RVC-Portable-1.1.0-beta.1.zip -Algorithm SHA256`.
 3. Descomprime **todo** el ZIP en una carpeta local (por ejemplo `C:\Par2RVC`). No ejecutes desde dentro del ZIP.
 4. Ejecuta `Par2-RVC.exe`. La carpeta `engines\` debe permanecer junto al ejecutable.

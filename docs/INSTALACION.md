@@ -4,7 +4,7 @@
 
 Par2 RVC se distribuye de dos formas:
 
-1. **Paquete portable (`Par2-RVC-Portable-1.1.0-beta.1.zip`)**: contiene el ejecutable, el motor RVC con su runtime Python, los pesos, ffmpeg/ffprobe y las voces TTS. No requiere instalar Rust, Node.js ni Python en el equipo destino. La versión anterior `1.0.0` sigue disponible como referencia.
+1. **Paquete portable (`Par2-RVC-Portable-1.1.0-beta.1.zip`)**: contiene el ejecutable, el motor RVC con su runtime Python, los pesos, ffmpeg/ffprobe, las voces TTS y los modelos de separación (Demucs) y reducción de ruido (RNNoise). No requiere instalar Rust, Node.js ni Python en el equipo destino. En la release `v1.1.0-beta.1` el ZIP se adjunta en 5 partes `.zip.001`…`.005` + `Unir_Y_Extraer_Par2RVC.ps1` + `SHA256SUMS.txt`: descárgalos en la misma carpeta y ejecuta `powershell -ExecutionPolicy Bypass -File .\Unir_Y_Extraer_Par2RVC.ps1 -Extraer` para reconstruir, verificar SHA-256 y extraer la aplicación. La versión anterior `1.0.0` sigue disponible como referencia.
 2. **Código fuente**: para desarrollar, auditar o compilar.
 
 ## 1. Requisitos en Windows 10/11 x64

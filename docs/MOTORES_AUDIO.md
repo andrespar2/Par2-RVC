@@ -174,7 +174,16 @@ ZIP; se documenta el intercambio real por incluir los motores sin descargas en t
   (la intensidad permite conservar más señal original).
 - Los modelos de 6 fuentes de Demucs son experimentales (denominación del propio proyecto).
 
-## 9. Punto de continuación
+## 9. Publicación y punto de continuación
 
-- Revisar escucha humana de los resultados y, si hay GPU NVIDIA, repetir separación/tiempo real con CUDA para
-  medir tiempos. Mantener actualizado `CONTEXT.md`/`TEST_REPORT.md`; no tocar versiones publicadas anteriores.
+- **Release `v1.1.0-beta.1`** (id `504683812`, prerelease, publicado 2026-12-31T00:03:39Z, tag
+  `v1.1.0-beta.1` → merge commit `b04101d` en `main`). El ZIP completo (1 348 473 365 B, SHA-256
+  `3ada10549cc4ab7a82dd212acb04cac58f6e4f25d52f4d3fd15b711105f388c6`) se distribuye en **5 partes**
+  `.001`–`.005` (269 694 673 B cada una) + `Unir_Y_Extraer_Par2RVC.ps1` + `SHA256SUMS.txt` porque la red
+  de subida estaba limitada (~0,33 MB/s) y GitHub cerraba conexiones a los ~30 min; el script une,
+  verifica el SHA-256 completo y permite extraer con `-Extraer`. Todos los recursos están `uploaded` con
+  digest API coincidente y el script se probó reconstruyendo el ZIP exacto. Guía de uso reproducible:
+  mantener actualizado `CONTEXT.md`/`TEST_REPORT.md`; no tocar versiones publicadas anteriores.
+- **Punto de continuación:** revisar escucha humana de los resultados y, si hay GPU NVIDIA, repetir
+  separación/tiempo real con CUDA para medir tiempos. Las versiones `1.0.0` y `1.0.0-beta.1`–`beta.3`
+  permanecen intactas.

@@ -36,14 +36,16 @@ sobrescribir trabajo ajeno.
 - **Tecnologías:** Rust (Tauri 2), React 19 + TypeScript 5.9 + Vite 8, SQLite WAL, Python 3.12
   aislado (RVC WebUI `918fd76` MIT, PyTorch 2.4.1+cpu, AstraF0, HuBERT, FAISS, Piper 1.9),
   CPAL/Rubato, `sysinfo`, Argon2id + DPAPI, ffmpeg.
-- **Estado:** **`1.1.0-beta.1` en preparación de release** en la rama
-  `feat/audio-engines-and-optimization` (desde `main` `474ca87`, beta.3). Se conservan intactas
-  las versiones publicadas `1.0.0`, `1.0.0-beta.1`, `1.0.0-beta.2` y `1.0.0-beta.3` (tag `v1.0.0-beta.3`
-  → `8474fcd`, release id `501659233`).
-- **Última actualización:** 2026-12-30.
-- **Último commit relevante:** rama `feat/audio-engines-and-optimization` con motores Demucs/RNNoise,
-  nuevas secciones de audio y optimización de peso (ver sección T).
-- **Tarea en curso:** construir/probar el portable y publicar `v1.1.0-beta.1`; ver sección T y
+- **Estado:** **`1.1.0-beta.1` publicada y verificada como prerelease** (tag anotado
+  `v1.1.0-beta.1` → `b04101d`, merge de `feat/audio-engines-and-optimization` en `main`; release
+  id `504683812`, publicado 2026-12-31T00:03:39Z). Se conservan intactas las versiones publicadas
+  `1.0.0`, `1.0.0-beta.1`, `1.0.0-beta.2` y `1.0.0-beta.3` (tag `v1.0.0-beta.3` → `8474fcd`,
+  release id `501659233`).
+- **Última actualización:** 2026-12-30 local / 2026-12-31 UTC.
+- **Último commit relevante:** merge `b04101d` (etiquetado `v1.1.0-beta.1`) y commit final de
+  documentación; rama `feat/audio-engines-and-optimization` con motores Demucs/RNNoise, nuevas
+  secciones de audio y optimización de peso (ver sección T).
+- **Tarea en curso:** ninguna pendiente de la entrega 1.1.0-beta.1; ver sección T y
   `docs/MOTORES_AUDIO.md`. Pendientes NO VERIFICADOS: escucha humana, GPU física y VB-CABLE.
 
 ## C. Descripción general
@@ -528,7 +530,14 @@ Detalle completo en **`docs/MOTORES_AUDIO.md`**; resultados en `TEST_REPORT.md` 
   (separación 51 s, ruido 3 s, duración exacta); ZIP 1 348 473 365 bytes, SHA-256
   `3ada10549cc4ab7a82dd212acb04cac58f6e4f25d52f4d3fd15b711105f388c6`; instalación extraída 2 244 043 414 B
   (−24 978 636 B frente a beta.3, −1,1 %) y ZIP +70 555 603 B (+5,52 %) por pesos poco comprimibles.
-  Publicación del release: se registra en el commit final de verificación (§10.5 de TEST_REPORT).
+  **Publicada y verificada:** release `v1.1.0-beta.1` id `504683812` (prerelease, publicado
+  2026-12-31T00:03:39Z), tag `v1.1.0-beta.1` → merge `b04101d`; 7 recursos `uploaded` verificados
+  por API con digest coincidente: 5 partes del ZIP `.001`–`.005` (269 694 673 B cada una, ids
+  `975354208`, `975408614`, `975463199`, `975524634`, `975579666`), `SHA256SUMS.txt` (719 B, id
+  `975328512`) y `Unir_Y_Extraer_Par2RVC.ps1` (1 482 B, id `975328607`). El script de unión se probó
+  y reconstruyó el ZIP con SHA-256 `3ada…8c6` exacto. Se distribuyó en 5 partes porque la red de
+  subida estaba limitada (~0,33 MB/s) y GitHub cortaba conexiones a los ~30 min; el cuerpo del
+  release explica cómo unirlas. `v1.0.0` y beta.1–beta.3 siguen intactos.
 - **Pendientes / NO VERIFICADO:** escucha auditiva humana; GPU CUDA/DirectML física; VB-CABLE;
   audios muy largos (>30 min) no probados; Demucs se ejecuta en CPU.
 - **Continuación:** tras publicar `v1.1.0-beta.1`, no tocar versiones anteriores; para añadir

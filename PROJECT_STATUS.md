@@ -2,9 +2,9 @@
 
 **Última actualización:** 2026-12-28 (UTC).
 
-**Versión en preparación (prerelease):** `1.1.0-beta.1` (rama `feat/audio-engines-and-optimization`; tag/release en publicación).
+**Versión publicada (prerelease):** `1.1.0-beta.1` (tag `v1.1.0-beta.1` → `b04101d`; merge de `feat/audio-engines-and-optimization` en `main`; release id `504683812`, publicado 2026-12-31T00:03:39Z).
 
-**Versión publicada previa (prerelease):** `1.0.0-beta.3` (tag `v1.0.0-beta.3` → `8474fcd`; release id `501659233`), `1.0.0-beta.2` (`501324575`) y versión estable `1.0.0` (`500337489`), todas conservadas.
+**Versiones publicadas previas:** `1.0.0-beta.3` (tag `v1.0.0-beta.3` → `8474fcd`; release id `501659233`), `1.0.0-beta.2` (`501324575`), `1.0.0-beta.1` y versión estable `1.0.0` (`500337489`), todas conservadas.
 
 **Versión publicada de referencia:** `1.0.0` (etiqueta/release conservados; etiqueta `v1.0.0-beta.1` → `f0219da`).
 
@@ -97,5 +97,5 @@ Detalle de motores, licencias y arquitectura en [docs/MOTORES_AUDIO.md](docs/MOT
 | Gestión de recursos compartida | Sí | **Sí** | Una tarea pesada a la vez; rechazo claro con entrenamiento/tiempo real/conversión activos; cancelación y cierre ordenado; E2E sin huérfanos. |
 | Optimización de peso/rendimiento | Sí | **Sí** | OpenCV no usado retirado (−107,7 MB), exclusiones de empaquetado (−58,8 MB), páginas lazy (−28 KB bundle inicial), sin workers nuevos en segundo plano. Modelos añaden +139,4 MB. |
 | Paquete portable `1.1.0-beta.1` | Sí | **Verificado (5/5 + audio)** | ZIP 1 348 473 365 bytes SHA-256 `3ada1054…8c6`; `portable-check.mjs` 5/5 y E2E de separación/ruido sobre el portable OK con almacén temporal; instalación extraída −25 MB frente a beta.3. |
-| Publicación GitHub `v1.1.0-beta.1` | Sí | **Pendiente de publicar** | Se documentará id/tag/digest tras publicar (ver TEST_REPORT §10.5). |
+| Publicación GitHub `v1.1.0-beta.1` | Sí | **Verificado** | Release id `504683812`, prerelease, `published_at=2026-12-31T00:03:39Z`, tag `v1.1.0-beta.1` → `b04101d`; ZIP completo 1 348 473 365 B SHA-256 `3ada1054…8c6`, distribuido en 5 partes `.001`–`.005` (269 694 673 B cada una, ids `975354208`, `975408614`, `975463199`, `975524634`, `975579666`) + `SHA256SUMS.txt` (id `975328512`) + `Unir_Y_Extraer_Par2RVC.ps1` (id `975328607`), los 7 `uploaded` con digest coincidente. Motivo de partes: red de subida limitada (~0,33 MB/s) y corte de GitHub a los ~30 min. |
 | Escucha humana, GPU física, VB-CABLE | — | **NO VERIFICADO** | Sin revisión auditiva subjetiva ni hardware NVIDIA/VB-CABLE en este entorno. |

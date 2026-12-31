@@ -379,8 +379,30 @@ RVC + AstraF0 existente para tiempo real.
     información de motores/modelos, separación UI `htdemucs` 2 pistas en **51 s** con 2 pistas registradas,
     reducción de ruido UI en **3 s** conservando 22 050 Hz, 1 canal y diferencia de duración 0,000 s; 0 errores de
     consola; `busy=false` al terminar; almacén real intacto (recuentos originales verificados).
-- **Release:** pendiente de publicación en el momento de generar el ZIP; se completará con id, tag, fecha,
-  tamaño y digest API en el commit de verificación final.
+- **Release GitHub `v1.1.0-beta.1`:** **publicado y verificado** (`id=504683812`, prerelease,
+  `draft=false`, `published_at=2026-12-31T00:03:39Z`, tag anotado `v1.1.0-beta.1` → merge commit
+  `b04101d` en `main`; URL
+  <https://github.com/andrespar2/Par2-RVC/releases/tag/v1.1.0-beta.1>).
+  - **Distribución en 5 partes:** la red de subida del entorno estaba limitada a ~0,33 MB/s y GitHub
+    cortaba la conexión a los ~30 min (~600 MB), por lo que el ZIP completo (1 348 473 365 B) no podía
+    subirse en una sola conexión. Se publicó en 5 partes `Par2-RVC-Portable-1.1.0-beta.1.zip.001`…`.005`
+    de 269 694 673 B cada una (SHA-256 individuales en `SHA256SUMS.txt`), junto con
+    `Unir_Y_Extraer_Par2RVC.ps1` y `SHA256SUMS.txt`. Todos los recursos están en estado `uploaded` y el
+    digest API coincide con el SHA-256 local:
+    - `.001`: id `975354208`, sha256 `1b22a60a336719d6ead74698fc1474a2f350a3c863dfb25b314939bc056a9392`
+    - `.002`: id `975408614`, sha256 `c19e97009220a634f8960e7b5b2f585b2a4fe002a8aa229ff3f300abafc44f52`
+    - `.003`: id `975463199`, sha256 `389c7fc7abaa53e5496477cf3c63a35b632968fbb1a459567490d5d1de09377b`
+    - `.004`: id `975524634`, sha256 `d4532ae302a086f91d33df6ac34849d50568096bfa67b15bdba840077b3c8bf6`
+    - `.005`: id `975579666`, sha256 `aa126886e8b41d58417fa26cd17512f08658ef604c6627edab76f5d3a386f7cb`
+    - `Unir_Y_Extraer_Par2RVC.ps1`: id `975328607`, sha256 `c729addc01010f06fb7242ff248a88d052c37e808bfdfadfd682acc766c6dc27`
+    - `SHA256SUMS.txt`: id `975328512`, sha256 `6d16e52759ca30feaf78ae8b6b2791a583f8ed0d2087925f8aff168221b7f287`
+  - **Script de unión probado** sobre copia local de las 5 partes: reconstruyó el ZIP, verificó el
+    SHA-256 completo `3ada10549cc4ab7a82dd212acb04cac58f6e4f25d52f4d3fd15b711105f388c6` y las partes
+    coinciden bit a bit con el ZIP generado y probado en `portable-check`/E2E. El cuerpo del release
+    explica la descarga de los 7 archivos y el comando `Unir_Y_Extraer_Par2RVC.ps1 -Extraer`.
+  - **Versiones anteriores intactas:** `v1.0.0`, `v1.0.0-beta.1`, `v1.0.0-beta.2` y `v1.0.0-beta.3`
+    conservan tags y releases sin cambios; auditoría de releases: títulos `Par2 RVC <semver>`,
+    etiquetas ordenadas y coherentes con sus commits; no se renombró ni movió ninguna.
 
 ### 10.6 Limitaciones / NO VERIFICADO
 
